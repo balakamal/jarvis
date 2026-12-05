@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:sessionService="com.jarvis.assistant.service.JarvisVoiceSessionService"
-    android:recognitionService="com.jarvis.assistant.service.JarvisVoiceInteractionService"
     android:supportsAssist="true"
     android:supportsLaunchVoiceAssistFromKeyguard="true"
     android:supportsLocalInteraction="true" />

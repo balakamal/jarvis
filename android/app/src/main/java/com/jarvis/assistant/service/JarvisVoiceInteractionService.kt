@@ -16,7 +16,11 @@ class JarvisVoiceSessionService : VoiceInteractionSessionService() {
                 val trigger = Intent(context, JarvisCoreService::class.java).apply {
                     action = JarvisCoreService.ACTION_VOICE_TRIGGER
                 }
-                context.startForegroundService(trigger)
+                try {
+                    context.startForegroundService(trigger)
+                } catch (_: Exception) {
+                    // Ignored if background FGS start is restricted
+                }
                 hide()
             }
         }

@@ -1,5 +1,6 @@
 package com.jarvis.assistant.service
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,9 +9,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisApp
 import com.jarvis.assistant.audio.BudsAudioManager
 import com.jarvis.assistant.brain.CalendarWatcher
@@ -37,13 +43,18 @@ class JarvisCoreService : Service() {
 
         const val ACTION_VOICE_TRIGGER = "com.jarvis.assistant.ACTION_VOICE_TRIGGER"
         const val ACTION_EXECUTE_TRIGGER = "com.jarvis.assistant.ACTION_EXECUTE_TRIGGER"
+        const val EXTRA_FROM_BOOT = "extra_from_boot"
 
         @Volatile
         private var activeInstance: JarvisCoreService? = null
 
         fun start(context: Context) {
             val intent = Intent(context, JarvisCoreService::class.java)
-            context.startForegroundService(intent)
+            try {
+                context.startForegroundService(intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to start foreground service right now: ${e.message}")
+            }
         }
 
         fun requestVoiceConfirmation(
@@ -113,16 +124,55 @@ class JarvisCoreService : Service() {
         activeInstance = this
         budsAudio = BudsAudioManager(this)
         createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification("Jarvis active • Offline brain ready"))
+        if (!promoteToForeground(fromBoot = false)) {
+            stopSelf()
+            return
+        }
         startProactiveLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val fromBoot = intent?.getBooleanExtra(EXTRA_FROM_BOOT, false) ?: false
+        if (!promoteToForeground(fromBoot = fromBoot)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_VOICE_TRIGGER -> handleManualVoiceTrigger()
             ACTION_EXECUTE_TRIGGER -> handleScheduledTrigger(intent)
         }
         return START_STICKY
+    }
+
+    private fun promoteToForeground(fromBoot: Boolean): Boolean {
+        val notification = buildNotification("Jarvis active • Offline brain ready")
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                var fgsTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                if (!fromBoot) {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        fgsTypes = fgsTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    }
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        fgsTypes = fgsTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                    }
+                }
+                ServiceCompat.startForeground(this, NOTIF_ID, notification, fgsTypes)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+            true
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Foreground service permission denied", e)
+            false
+        } catch (e: IllegalStateException) {
+            Log.e(TAG, "Foreground service start not allowed", e)
+            false
+        }
     }
 
     private fun handleScheduledTrigger(intent: Intent) {
@@ -202,9 +252,13 @@ class JarvisCoreService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         try {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            } else {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+            }
         } catch (_: SecurityException) {
-            Log.w(TAG, "Exact alarm permission not granted")
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
         }
     }
 

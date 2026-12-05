@@ -3,7 +3,6 @@ package com.jarvis.assistant.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 
 class RoutineAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -17,10 +16,10 @@ class RoutineAlarmReceiver : BroadcastReceiver() {
             putExtra(EXTRA_MEETING_URL, meetingUrl)
             putExtra(EXTRA_MEETING_TITLE, meetingTitle)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        try {
             context.startForegroundService(serviceIntent)
-        } else {
-            context.startService(serviceIntent)
+        } catch (e: Exception) {
+            android.util.Log.w("RoutineAlarmReceiver", "Could not start JarvisCoreService: ${e.message}")
         }
     }
 

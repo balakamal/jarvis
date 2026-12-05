@@ -1,9 +1,12 @@
 package com.jarvis.assistant.audio
 
+import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -124,6 +127,11 @@ class BudsAudioManager(private val context: Context) {
     }
 
     suspend fun listenOnce(timeoutMs: Long = 8000L): String? {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return null
+        }
         routeMicToEarphones(true)
         _isListening.value = true
         return try {

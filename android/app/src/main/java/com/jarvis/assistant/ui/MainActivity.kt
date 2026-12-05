@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
@@ -12,6 +13,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -150,9 +155,35 @@ fun JarvisHudScreen() {
     var promptText by remember { mutableStateOf("") }
     var lastReply by remember { mutableStateOf("Offline Core ready. Pinch Buds 3 or type below.") }
 
+    var isNotifEnabled by remember {
+        mutableStateOf(NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName))
+    }
+    var isAccessEnabled by remember { mutableStateOf(JarvisAccessibilityService.isEnabled()) }
+    var isUsageEnabled by remember { mutableStateOf(hasUsageStatsPermission(context)) }
+    val budsConnected by audio.earphoneConnected.collectAsState()
+    val budsName = remember(budsConnected) { audio.getConnectedEarphoneName() ?: "Buds 3" }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {}
+    ) {
+        // Re-promote foreground service with newly granted mic/bluetooth types
+        JarvisCoreService.start(context)
+        audio.refreshEarphoneStatus()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isNotifEnabled = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+                isAccessEnabled = JarvisAccessibilityService.isEnabled()
+                isUsageEnabled = hasUsageStatsPermission(context)
+                audio.refreshEarphoneStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(Unit) {
         val perms = mutableListOf(
@@ -165,15 +196,15 @@ fun JarvisHudScreen() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        permissionLauncher.launch(perms.toTypedArray())
+        val missing = perms.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
     }
 
-    val isNotifEnabled = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
-    val isAccessEnabled = JarvisAccessibilityService.isEnabled()
-    val isUsageEnabled = hasUsageStatsPermission(context)
     val readyCount = listOf(isNotifEnabled, isAccessEnabled, isUsageEnabled).count { it }
-    val budsConnected = audio.isEarphonesConnected()
-    val budsName = audio.getConnectedEarphoneName() ?: "Buds 3"
 
     fun submitQuery(query: String) {
         val q = query.trim()
@@ -192,6 +223,13 @@ fun JarvisHudScreen() {
     fun triggerVoiceWindow() {
         if (orbState == OrbState.LISTENING) {
             orbState = OrbState.IDLE
+            return
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            lastReply = "Microphone permission is required for voice commands."
+            permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
             return
         }
         scope.launch {
@@ -242,7 +280,12 @@ fun JarvisHudScreen() {
             )
         }
 
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
             // Minimal Header
             Row(
                 modifier = Modifier

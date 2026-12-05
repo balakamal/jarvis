@@ -123,10 +123,11 @@ class JarvisBrain private constructor(private val context: Context) {
 
     private fun openAppByName(appName: String) {
         val pm = context.packageManager
-        val match = pm.getInstalledApplications(0).firstOrNull {
-            pm.getApplicationLabel(it).toString().contains(appName, ignoreCase = true)
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val match = pm.queryIntentActivities(launcherIntent, 0).firstOrNull {
+            it.loadLabel(pm).toString().contains(appName, ignoreCase = true)
         }
-        val intent = match?.let { pm.getLaunchIntentForPackage(it.packageName) }
+        val intent = match?.activityInfo?.packageName?.let { pm.getLaunchIntentForPackage(it) }
         if (intent != null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
