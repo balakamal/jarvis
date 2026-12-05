@@ -35,9 +35,6 @@
         android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <uses-permission
-        android:name="android.permission.USE_EXACT_ALARM" />
-
-    <uses-permission
         android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-permission
@@ -59,13 +56,25 @@
         android:name="android.permission.PACKAGE_USAGE_STATS" />
 
     <uses-permission
-        android:name="android.permission.QUERY_ALL_PACKAGES" />
-
-    <uses-permission
         android:name="android.permission.INTERNET" />
 
     <uses-permission
         android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <queries>
+
+        <intent>
+
+            <action
+                android:name="android.intent.action.MAIN" />
+
+            <category
+                android:name="android.intent.category.LAUNCHER" />
+        </intent>
+
+        <package
+            android:name="com.samsung.android.app.routines" />
+    </queries>
 
     <permission
         android:name="com.jarvis.assistant.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
@@ -79,9 +88,10 @@
         android:label="@ref/0x7f0a0003"
         android:icon="@ref/0x7f090000"
         android:name="com.jarvis.assistant.JarvisApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:supportsRtl="true"
         android:extractNativeLibs="false"
+        android:usesCleartextTraffic="false"
         android:roundIcon="@ref/0x7f090001"
         android:appComponentFactory="androidx.core.app.CoreComponentFactory">
 
@@ -172,9 +182,6 @@
 
                 <action
                     android:name="android.intent.action.BOOT_COMPLETED" />
-
-                <action
-                    android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 
