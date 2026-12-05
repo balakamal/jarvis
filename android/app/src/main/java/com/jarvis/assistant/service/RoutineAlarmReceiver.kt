@@ -1,0 +1,33 @@
+package com.jarvis.assistant.service
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+
+class RoutineAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val actionType = intent.getStringExtra(EXTRA_ACTION_TYPE) ?: return
+        val meetingUrl = intent.getStringExtra(EXTRA_MEETING_URL)
+        val meetingTitle = intent.getStringExtra(EXTRA_MEETING_TITLE)
+
+        val serviceIntent = Intent(context, JarvisCoreService::class.java).apply {
+            action = JarvisCoreService.ACTION_EXECUTE_TRIGGER
+            putExtra(EXTRA_ACTION_TYPE, actionType)
+            putExtra(EXTRA_MEETING_URL, meetingUrl)
+            putExtra(EXTRA_MEETING_TITLE, meetingTitle)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(serviceIntent)
+        } else {
+            context.startService(serviceIntent)
+        }
+    }
+
+    companion object {
+        const val EXTRA_ACTION_TYPE = "action_type"
+        const val EXTRA_MEETING_URL = "meeting_url"
+        const val EXTRA_MEETING_TITLE = "meeting_title"
+        const val TYPE_JOIN_MEETING = "JOIN_MEETING"
+    }
+}

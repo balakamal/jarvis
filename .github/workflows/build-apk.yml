@@ -1,0 +1,106 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'New Version Name (e.g. 1.1.0, or leave empty to keep existing)'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/checkout@v3
+      with:
+        ref: main
+
+    - name: Apply Custom Version Name
+      if: ${{ github.event.inputs.version_name != '' }}
+      run: |
+        NEW_VER="${{ github.event.inputs.version_name }}"
+        echo "Updating versionName in build.gradle to $NEW_VER"
+        sed -i -E "s/versionName\s+[\"'][^\"']+[\"']/versionName \"$NEW_VER\"/" android/app/build.gradle
+
+    - name: Set up JDK 17
+      uses: actions/setup-java@v3
+      with:
+        java-version: '17'
+        distribution: 'temurin'
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v3
+      with:
+        gradle-version: '8.0'
+        cache-disabled: true
+
+    - name: Generate Launcher Icons
+      run: |
+        python3 -m pip install pillow
+        python3 scripts/generate_icons.py
+
+    - name: Ensure Persistent Keystores
+      run: |
+        mkdir -p android/keystore
+        if [ ! -f android/keystore/release.keystore ]; then
+          echo "Generating persistent release keystore for production-grade signatures..."
+          keytool -genkeypair -v -keystore android/keystore/release.keystore \
+            -storepass jarvisrelease123 -alias jarviskey -keypass jarvisrelease123 \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Jarvis,OU=Personal,O=JarvisAssistant,C=IN" -deststoretype pkcs12
+        fi
+        if [ ! -f android/keystore/debug.keystore ]; then
+          echo "Generating persistent debug keystore for consistent APK signatures..."
+          keytool -genkeypair -v -keystore android/keystore/debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US" -deststoretype pkcs12
+        fi
+
+    - name: Build with Gradle
+      run: |
+        set -eo pipefail
+        cd android
+        gradle assembleRelease --stacktrace 2>&1 | tee build_log.txt
+
+    - name: Print Build Log on Failure
+      if: failure()
+      run: tail -n 100 android/build_log.txt || true
+
+    - name: Upload Build Log on Failure
+      if: failure()
+      uses: actions/upload-artifact@v4
+      with:
+        name: gradle-build-log
+        path: android/build_log.txt
+
+    - name: Upload APK Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: jarvis-apk
+        path: android/app/build/outputs/apk/release/app-release.apk
+
+    - name: Commit and Push APK to Repo
+      run: |
+        mkdir -p builds
+        VERSION=$(grep 'versionName' android/app/build.gradle | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+        cp android/app/build/outputs/apk/release/app-release.apk builds/app-release.apk
+        cp android/app/build/outputs/apk/release/app-release.apk "builds/jarvis-v${VERSION}.apk"
+        cp android/app/build/outputs/apk/release/app-release.apk builds/jarvis-latest.apk
+        $ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer manifest print builds/jarvis-latest.apk > builds/AndroidManifest.xml || true
+
+        # Generate version.json for in-app OTA update badge
+        python3 scripts/generate_version_json.py
+
+        git config --global user.name "github-actions[bot]"
+        git config --global user.email "github-actions[bot]@users.noreply.github.com"
+        git add builds/ android/app/src/main/res/ android/keystore/ version.json android/app/build.gradle
+        git commit -m "build: compile, extract manifest and update builds/ [skip ci]" || true
+        git pull --rebase origin main || true
+        git push origin HEAD:main

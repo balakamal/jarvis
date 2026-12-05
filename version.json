@@ -1,0 +1,8 @@
+{
+  "app": "Jarvis Assistant",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "apkPath": "builds/jarvis-v1.0.0.apk",
+  "latestApkPath": "builds/jarvis-latest.apk",
+  "builtAtUtc": "2026-12-05T08:46:03.591949+00:00"
+}
