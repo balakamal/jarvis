@@ -25,6 +25,7 @@ class RoutineAlarmReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        const val ACTION_JOIN_MEETING = "com.jarvis.assistant.ACTION_JOIN_MEETING"
         const val EXTRA_ACTION_TYPE = "action_type"
         const val EXTRA_MEETING_URL = "meeting_url"
         const val EXTRA_MEETING_TITLE = "meeting_title"

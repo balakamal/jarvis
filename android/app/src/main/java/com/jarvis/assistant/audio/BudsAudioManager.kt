@@ -74,9 +74,14 @@ class BudsAudioManager(private val context: Context) {
         return connected
     }
 
+    fun isEarphonesConnected(): Boolean = refreshEarphoneStatus()
+
+    fun getConnectedEarphoneName(): String? =
+        getConnectedDeviceName().takeIf { it != "Unknown" && it != "Phone Speaker" }
+
     fun getConnectedDeviceName(): String {
         val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-        val adapter: BluetoothAdapter? = btManager?.adapter ?: return "Unknown"
+        val adapter = btManager?.adapter ?: return "Unknown"
         return try {
             val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             devices.firstOrNull {

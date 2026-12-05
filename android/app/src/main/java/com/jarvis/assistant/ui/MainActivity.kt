@@ -196,7 +196,7 @@ fun JarvisHudScreen() {
         }
         scope.launch {
             orbState = OrbState.LISTENING
-            val spoken = audio.askAndListen("Listening.", listenWindowMs = 8_000L)
+            val spoken = audio.askAndListen("Listening.", listenTimeoutMs = 8_000L)
             if (!spoken.isNullOrBlank()) {
                 submitQuery(spoken)
             } else {

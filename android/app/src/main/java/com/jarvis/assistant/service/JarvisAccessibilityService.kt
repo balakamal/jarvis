@@ -100,5 +100,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: JarvisAccessibilityService? = null
             private set
+
+        fun isEnabled(): Boolean = instance != null
     }
 }

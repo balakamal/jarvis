@@ -36,6 +36,7 @@ class JarvisCoreService : Service() {
         private const val NOTIF_ID = 1001
 
         const val ACTION_VOICE_TRIGGER = "com.jarvis.assistant.ACTION_VOICE_TRIGGER"
+        const val ACTION_EXECUTE_TRIGGER = "com.jarvis.assistant.ACTION_EXECUTE_TRIGGER"
 
         @Volatile
         private var activeInstance: JarvisCoreService? = null
@@ -56,9 +57,52 @@ class JarvisCoreService : Service() {
                 return
             }
             svc.scope.launch {
-                val reply = svc.budsAudio.askAndListen(prompt, listenWindowMs = 8_000L)?.lowercase()
+                val reply = svc.budsAudio.askAndListen(prompt, listenTimeoutMs = 8_000L)?.lowercase()
                 if (reply != null && (reply.contains("yes") || reply.contains("yeah") || reply.contains("send") || reply.contains("do it"))) {
                     onConfirmed()
+                }
+            }
+        }
+
+        suspend fun onIncomingNotification(
+            context: Context,
+            sbnKey: String,
+            packageName: String,
+            sender: String,
+            message: String,
+            canDirectReply: Boolean
+        ) {
+            val brain = JarvisBrain.getInstance(context)
+            val decision = brain.evaluateIncomingMessage(packageName, sender, message)
+            val dao = (context.applicationContext as JarvisApp).database.jarvisDao()
+
+            if (decision.shouldAutoSend && canDirectReply) {
+                val sent = JarvisNotificationService.sendInlineReply(sbnKey, decision.suggestedReply)
+                if (sent) {
+                    dao.insertLog(
+                        InteractionLogEntity(
+                            source = "AUTO_REPLY",
+                            message = "Auto-replied to $sender: ${decision.suggestedReply}",
+                            confidence = decision.confidence
+                        )
+                    )
+                }
+            } else if (decision.shouldAskUserViaBuds && canDirectReply) {
+                requestVoiceConfirmation(
+                    context = context,
+                    prompt = "Message from $sender: $message. Should I reply: ${decision.suggestedReply}?"
+                ) {
+                    if (JarvisNotificationService.sendInlineReply(sbnKey, decision.suggestedReply)) {
+                        activeInstance?.scope?.launch {
+                            dao.insertLog(
+                                InteractionLogEntity(
+                                    source = "VOICE_REPLY",
+                                    message = "Replied to $sender: ${decision.suggestedReply}",
+                                    confidence = decision.confidence
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -74,15 +118,35 @@ class JarvisCoreService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_VOICE_TRIGGER) {
-            handleManualVoiceTrigger()
+        when (intent?.action) {
+            ACTION_VOICE_TRIGGER -> handleManualVoiceTrigger()
+            ACTION_EXECUTE_TRIGGER -> handleScheduledTrigger(intent)
         }
         return START_STICKY
     }
 
+    private fun handleScheduledTrigger(intent: Intent) {
+        val actionType = intent.getStringExtra(RoutineAlarmReceiver.EXTRA_ACTION_TYPE)
+        if (actionType == RoutineAlarmReceiver.TYPE_JOIN_MEETING) {
+            val meetingUrl = intent.getStringExtra(RoutineAlarmReceiver.EXTRA_MEETING_URL)
+            val meetingTitle = intent.getStringExtra(RoutineAlarmReceiver.EXTRA_MEETING_TITLE).orEmpty()
+            if (!meetingUrl.isNullOrBlank()) {
+                JarvisAccessibilityService.instance?.launchAndJoinMeeting(meetingUrl)
+                scope.launch {
+                    (application as JarvisApp).database.jarvisDao().insertLog(
+                        InteractionLogEntity(
+                            source = "CALENDAR",
+                            message = "Auto-joining '$meetingTitle'"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     private fun handleManualVoiceTrigger() {
         scope.launch {
-            val query = budsAudio.askAndListen("Listening.", listenWindowMs = 8_000L)
+            val query = budsAudio.askAndListen("Listening.", listenTimeoutMs = 8_000L)
             if (!query.isNullOrBlank()) {
                 val response = JarvisBrain.getInstance(applicationContext).processUserQuery(query)
                 budsAudio.speak(response)
@@ -127,6 +191,7 @@ class JarvisCoreService : Service() {
         val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(this, RoutineAlarmReceiver::class.java).apply {
             action = RoutineAlarmReceiver.ACTION_JOIN_MEETING
+            putExtra(RoutineAlarmReceiver.EXTRA_ACTION_TYPE, RoutineAlarmReceiver.TYPE_JOIN_MEETING)
             putExtra(RoutineAlarmReceiver.EXTRA_MEETING_TITLE, title)
             putExtra(RoutineAlarmReceiver.EXTRA_MEETING_URL, meetingUrl)
         }
@@ -167,7 +232,7 @@ class JarvisCoreService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         if (activeInstance == this) activeInstance = null
-        budsAudio.shutdown()
+        budsAudio.release()
         scope.cancel()
     }
 
