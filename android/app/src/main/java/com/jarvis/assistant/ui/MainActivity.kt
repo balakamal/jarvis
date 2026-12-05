@@ -37,9 +37,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -68,8 +70,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import com.jarvis.assistant.JarvisApp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.jarvis.assistant.audio.BudsAudioManager
 import com.jarvis.assistant.brain.JarvisBrain
+import com.jarvis.assistant.brain.LocalModelState
+import com.jarvis.assistant.brain.ModelPreset
 import com.jarvis.assistant.brain.SamsungRoutineBridge
 import com.jarvis.assistant.data.AutoReplyRuleEntity
 import com.jarvis.assistant.service.JarvisAccessibilityService
@@ -149,6 +154,17 @@ fun JarvisHudScreen() {
 
     val logs by dao.observeRecentLogs().collectAsState(initial = emptyList())
     val rules by dao.observeRules().collectAsState(initial = emptyList())
+    val modelState by brain.localLlm.state.collectAsState()
+    var selectedPreset by remember { mutableStateOf(ModelPreset.GEMMA3N_E2B_Q4) }
+    var hfToken by remember { mutableStateOf(brain.localLlm.getHfToken()) }
+
+    val modelPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch { brain.localLlm.importFromUri(uri) }
+        }
+    }
 
     var selectedTab by remember { mutableStateOf(JarvisTab.HOME) }
     var orbState by remember { mutableStateOf(OrbState.IDLE) }
@@ -493,6 +509,140 @@ fun JarvisHudScreen() {
                     }
 
                     JarvisTab.SYSTEM -> {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color(0xFF17191D),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text("Local AI Model (Offline LLM)", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    when (val ms = modelState) {
+                                        is LocalModelState.NotInstalled -> {
+                                            Text(
+                                                "Choose an optimized model to download, or import a .task / .litertlm file from Downloads.",
+                                                fontSize = 12.sp,
+                                                color = Color(0xFFA1A1AA)
+                                            )
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                ModelPreset.entries.forEach { preset ->
+                                                    FilterChip(
+                                                        selected = selectedPreset == preset,
+                                                        onClick = { selectedPreset = preset },
+                                                        label = { Text(preset.label, fontSize = 11.sp) }
+                                                    )
+                                                }
+                                            }
+                                            if (selectedPreset.requiresHfToken) {
+                                                OutlinedTextField(
+                                                    value = hfToken,
+                                                    onValueChange = {
+                                                        hfToken = it
+                                                        brain.localLlm.saveHfToken(it)
+                                                    },
+                                                    label = { Text("HuggingFace Token (hf_...)", fontSize = 12.sp) },
+                                                    visualTransformation = PasswordVisualTransformation(),
+                                                    singleLine = true,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    onClick = { scope.launch { brain.localLlm.downloadModel(selectedPreset) } },
+                                                    shape = CircleShape,
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = Color(0xFF93C5FD),
+                                                        contentColor = Color(0xFF0D0E10)
+                                                    )
+                                                ) {
+                                                    Text("Download Model", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                                                    shape = CircleShape
+                                                ) {
+                                                    Text("Import .task", fontSize = 12.sp, color = Color(0xFF93C5FD))
+                                                }
+                                            }
+                                        }
+                                        is LocalModelState.Downloading -> {
+                                            val pct = (ms.progress * 100).toInt()
+                                            Text(
+                                                if (ms.totalMb > 0) "Downloading... $pct% (${ms.downloadedMb} / ${ms.totalMb} MB)"
+                                                else "Downloading... ${ms.downloadedMb} MB",
+                                                fontSize = 12.sp,
+                                                color = Color(0xFF93C5FD)
+                                            )
+                                            LinearProgressIndicator(
+                                                progress = { ms.progress },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            TextButton(onClick = { brain.localLlm.cancelDownload() }) {
+                                                Text("Cancel", color = Color(0xFFFBBF24))
+                                            }
+                                        }
+                                        is LocalModelState.Importing -> {
+                                            Text("Importing model into app storage...", fontSize = 12.sp, color = Color(0xFF93C5FD))
+                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        }
+                                        is LocalModelState.Ready -> {
+                                            Text(
+                                                "Ready: ${ms.fileName} (${ms.sizeMb} MB)",
+                                                fontSize = 12.sp,
+                                                color = Color(0xFF34D399)
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(
+                                                    onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                                                    shape = CircleShape
+                                                ) {
+                                                    Text("Switch Model", fontSize = 12.sp, color = Color(0xFF93C5FD))
+                                                }
+                                                TextButton(onClick = { scope.launch { brain.localLlm.deleteModel() } }) {
+                                                    Text("Delete", fontSize = 12.sp, color = Color(0xFFF87171))
+                                                }
+                                            }
+                                        }
+                                        is LocalModelState.Error -> {
+                                            Text(ms.message, fontSize = 12.sp, color = Color(0xFFF87171))
+                                            if (selectedPreset.requiresHfToken) {
+                                                OutlinedTextField(
+                                                    value = hfToken,
+                                                    onValueChange = {
+                                                        hfToken = it
+                                                        brain.localLlm.saveHfToken(it)
+                                                    },
+                                                    label = { Text("HuggingFace Token (hf_...)", fontSize = 12.sp) },
+                                                    visualTransformation = PasswordVisualTransformation(),
+                                                    singleLine = true,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Button(
+                                                    onClick = { scope.launch { brain.localLlm.downloadModel(selectedPreset) } },
+                                                    shape = CircleShape
+                                                ) {
+                                                    Text("Retry Download", fontSize = 12.sp)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                                                    shape = CircleShape
+                                                ) {
+                                                    Text("Import .task", fontSize = 12.sp, color = Color(0xFF93C5FD))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         item {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),

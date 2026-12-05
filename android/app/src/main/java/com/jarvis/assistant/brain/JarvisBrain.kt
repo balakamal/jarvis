@@ -31,6 +31,7 @@ class JarvisBrain private constructor(private val context: Context) {
 
     private val dao = (context.applicationContext as JarvisApp).database.jarvisDao()
     private val httpClient = OkHttpClient()
+    val localLlm = LocalLlmManager(context.applicationContext)
 
     companion object {
         @Volatile
@@ -158,7 +159,8 @@ class JarvisBrain private constructor(private val context: Context) {
         }
     }
 
-    private fun generateWithLocalModel(prompt: String): String {
-        return "Offline core received: $prompt. Plug in a local GGUF or LiteRT model in JarvisBrain.generateWithLocalModel for full LLM reasoning."
+    private suspend fun generateWithLocalModel(prompt: String): String {
+        return localLlm.generate(prompt)
+            ?: "No local AI model loaded yet. Open System -> Local AI Model to download Qwen 2.5 (1.5B) or import a .task file."
     }
 }
