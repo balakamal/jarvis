@@ -31,6 +31,27 @@ interface JarvisDao {
 
     @Query("SELECT * FROM interaction_logs ORDER BY timestamp DESC LIMIT 100")
     fun observeRecentLogs(): Flow<List<InteractionLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSession(session: ConversationSessionEntity)
+
+    @Query("SELECT * FROM conversation_sessions WHERE messageCount > 0 ORDER BY updatedAt DESC LIMIT 50")
+    fun observeSessions(): Flow<List<ConversationSessionEntity>>
+
+    @Query("SELECT * FROM conversation_sessions WHERE messageCount > 0 ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun getLatestSession(): ConversationSessionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMessage(message: ConversationMessageEntity)
+
+    @Query("SELECT * FROM conversation_messages WHERE sessionId = :sessionId ORDER BY timestamp ASC")
+    suspend fun getMessagesForSession(sessionId: String): List<ConversationMessageEntity>
+
+    @Query("DELETE FROM conversation_messages WHERE sessionId = :sessionId")
+    suspend fun deleteMessagesForSession(sessionId: String)
+
+    @Query("DELETE FROM conversation_sessions WHERE id = :sessionId")
+    suspend fun deleteSession(sessionId: String)
 }
 
 data class AppFrequency(

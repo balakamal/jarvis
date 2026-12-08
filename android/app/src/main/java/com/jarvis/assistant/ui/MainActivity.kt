@@ -189,6 +189,8 @@ fun JarvisHudScreen() {
     val updateManager = remember { AppUpdateManager(context) }
 
     val logs by dao.observeRecentLogs().collectAsState(initial = emptyList())
+    val sessions by dao.observeSessions().collectAsState(initial = emptyList())
+    val activeSessionId by ConversationStore.activeSessionId.collectAsState()
     val rules by dao.observeRules().collectAsState(initial = emptyList())
     val modelState by brain.localLlm.state.collectAsState()
     val updateState by updateManager.state.collectAsState()
@@ -712,6 +714,106 @@ fun JarvisHudScreen() {
                     }
 
                     JarvisTab.MEMORY -> {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Past Conversations", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF4F4F5))
+                                TextButton(onClick = {
+                                    ConversationStore.startNewSession()
+                                    selectedTab = JarvisTab.HOME
+                                }) {
+                                    Text("+ New Chat", fontSize = 12.sp, color = Color(0xFF93C5FD))
+                                }
+                            }
+                        }
+                        if (sessions.isEmpty()) {
+                            item {
+                                Text(
+                                    "No saved conversations yet. Start chatting on Home!",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFFA1A1AA),
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            }
+                        } else {
+                            items(sessions, key = { it.id }) { session ->
+                                val isCurrent = session.id == activeSessionId
+                                Surface(
+                                    onClick = {
+                                        ConversationStore.loadSession(session.id)
+                                        selectedTab = JarvisTab.HOME
+                                    },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isCurrent) Color(0xFF1A2234) else Color(0xFF17191D),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isCurrent) Color(0xFF93C5FD).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f)
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    session.title,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color(0xFFF4F4F5),
+                                                    maxLines = 1,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Text(
+                                                    if (isCurrent) "Active" else "Resume →",
+                                                    fontSize = 11.sp,
+                                                    color = if (isCurrent) Color(0xFF34D399) else Color(0xFF93C5FD),
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                            if (session.preview.isNotBlank()) {
+                                                Text(
+                                                    session.preview,
+                                                    fontSize = 12.sp,
+                                                    color = Color(0xFFA1A1AA),
+                                                    maxLines = 2
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { ConversationStore.deleteSession(session.id) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "Delete conversation",
+                                                tint = Color(0xFF71717A),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Text(
+                                "Activity Logs",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF4F4F5),
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
                         items(logs.take(25)) { log ->
                             Surface(
                                 shape = RoundedCornerShape(16.dp),

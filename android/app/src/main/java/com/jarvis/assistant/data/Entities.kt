@@ -32,3 +32,22 @@ data class InteractionLogEntity(
     val confidence: Float = 1.0f,
     val timestamp: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "conversation_sessions")
+data class ConversationSessionEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val preview: String = "",
+    val messageCount: Int = 0,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "conversation_messages")
+data class ConversationMessageEntity(
+    @PrimaryKey val id: String,
+    val sessionId: String,
+    val role: String,
+    val text: String,
+    val status: String,
+    val timestamp: Long = System.currentTimeMillis()
+)

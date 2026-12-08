@@ -204,6 +204,29 @@
         { id: 3, role: 'notif', text: 'From Rahul: "Are you joining?"' },
         { id: 4, role: 'notif', text: 'Replied to Rahul: "Joining in 2 mins"' }
       ],
+      activeSessionId: 's1',
+      sessions: [
+        {
+          id: 's1',
+          title: 'What is my next meeting?',
+          preview: 'Sprint Standup starts in 12 minutes at 10:20 AM.',
+          messages: [
+            { id: 1, role: 'user', text: 'What is my next meeting?' },
+            { id: 2, role: 'jarvis', status: 'done', text: 'Sprint Standup starts in 12 minutes at 10:20 AM. I’ll auto-join you when it begins.' },
+            { id: 3, role: 'notif', text: 'From Rahul: "Are you joining?"' },
+            { id: 4, role: 'notif', text: 'Replied to Rahul: "Joining in 2 mins"' }
+          ]
+        },
+        {
+          id: 's2',
+          title: 'Set timer for 5 minutes',
+          preview: 'Timer started for 5m 0s (Jarvis Timer).',
+          messages: [
+            { id: 10, role: 'user', text: 'Set timer for 5 minutes' },
+            { id: 11, role: 'jarvis', status: 'done', text: 'Timer started for 5m 0s (Jarvis Timer).' }
+          ]
+        }
+      ],
       perms: { notif: true, access: true, usage: true, assistant: true },
       rules: [
         { app: 'WhatsApp', sender: '*', reply: 'In a meeting right now, will call you back shortly.', autoSend: false },
@@ -442,6 +465,23 @@
       if (state.tab === 'logs') {
         screen.innerHTML = `
           <div class="enter-anim space-y-3 pt-2">
+            <div class="flex justify-between items-center">
+              <span class="text-sm font-semibold text-[#F4F4F5]">Past Conversations</span>
+              <button id="memNewChatBtn" class="text-xs text-[#93C5FD]">+ New Chat</button>
+            </div>
+            ${state.sessions.map(s => {
+              const isCur = s.id === state.activeSessionId;
+              return `
+                <div class="session-card cursor-pointer p-3.5 rounded-2xl ${isCur ? 'bg-[#1A2234] border-[#93C5FD]/45' : 'bg-[#17191D] border-white/[0.08]'} border space-y-1" data-sid="${s.id}">
+                  <div class="flex justify-between items-center text-xs">
+                    <span class="font-semibold text-[#F4F4F5] truncate">${s.title}</span>
+                    <span class="${isCur ? 'text-[#34D399]' : 'text-[#93C5FD]'} font-medium">${isCur ? 'Active' : 'Resume →'}</span>
+                  </div>
+                  <div class="text-xs text-[#A1A1AA] truncate">${s.preview}</div>
+                </div>
+              `;
+            }).join('')}
+            <div class="text-sm font-semibold text-[#F4F4F5] pt-2">Activity Logs</div>
             ${state.logs.map(l => `
               <div class="p-3.5 rounded-2xl bg-[#111827] border border-[#1F2937] space-y-1">
                 <div class="flex justify-between text-[11px]">
@@ -453,6 +493,23 @@
             `).join('')}
           </div>
         `;
+        document.getElementById('memNewChatBtn').onclick = () => {
+          state.activeSessionId = 's_' + Date.now();
+          state.messages = [];
+          state.tab = 'hud'; state.tabIdx = 0;
+          render();
+        };
+        document.querySelectorAll('.session-card').forEach(card => {
+          card.onclick = () => {
+            const found = state.sessions.find(x => x.id === card.dataset.sid);
+            if (found) {
+              state.activeSessionId = found.id;
+              state.messages = [...found.messages];
+              state.tab = 'hud'; state.tabIdx = 0;
+              render();
+            }
+          };
+        });
       }
 
       if (state.tab === 'perms') {

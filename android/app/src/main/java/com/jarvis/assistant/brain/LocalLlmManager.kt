@@ -256,19 +256,37 @@ class LocalLlmManager(private val context: Context) {
         inferenceMutex.withLock {
             try {
                 if (llmInference == null || loadedModelPath != modelFile.absolutePath) {
-                    llmInference?.close()
+                    try {
+                        llmInference?.close()
+                    } catch (_: Throwable) {
+                    }
                     llmInference = createInferenceWithGpuFallback(modelFile.absolutePath)
                     loadedModelPath = modelFile.absolutePath
                 }
-                val historyBlock = if (history.isEmpty()) {
+                val recentHistory = history.takeLast(3)
+                val historyBlock = if (recentHistory.isEmpty()) {
                     ""
                 } else {
-                    history.joinToString("\n") { (u, a) -> "User: $u\nAssistant: $a" } + "\n"
+                    recentHistory.joinToString("\n") { (u, a) ->
+                        "User: ${u.take(220)}\nAssistant: ${a.take(260)}"
+                    } + "\n"
                 }
-                val formatted = "You are Jarvis, a concise, helpful personal assistant on Android. Answer clearly and remember the conversation context.\n\n${historyBlock}User: $prompt\nAssistant:"
+                val rawFormatted = "You are Jarvis, a concise personal assistant on Android.\n\n${historyBlock}User: $prompt\nAssistant:"
+                // Guard against exceeding the 2048-token KV cache (prevents native MediaPipe abort)
+                val formatted = if (rawFormatted.length > MAX_PROMPT_CHARS) {
+                    rawFormatted.takeLast(MAX_PROMPT_CHARS)
+                } else {
+                    rawFormatted
+                }
                 llmInference?.generateResponse(formatted)?.trim()?.takeIf { it.isNotBlank() }
-            } catch (e: Exception) {
-                "Local model error: ${e.message}"
+            } catch (t: Throwable) {
+                try {
+                    llmInference?.close()
+                } catch (_: Throwable) {
+                }
+                llmInference = null
+                loadedModelPath = null
+                "Local model error: ${t.message ?: "inference reset"}"
             }
         }
     }
@@ -277,14 +295,14 @@ class LocalLlmManager(private val context: Context) {
         return try {
             val gpuOptions = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelPath)
-                .setMaxTokens(512)
+                .setMaxTokens(MAX_CONTEXT_TOKENS)
                 .setPreferredBackend(LlmInference.Backend.GPU)
                 .build()
             LlmInference.createFromOptions(context.applicationContext, gpuOptions)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             val cpuOptions = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelPath)
-                .setMaxTokens(512)
+                .setMaxTokens(MAX_CONTEXT_TOKENS)
                 .setPreferredBackend(LlmInference.Backend.CPU)
                 .build()
             LlmInference.createFromOptions(context.applicationContext, cpuOptions)
@@ -315,5 +333,7 @@ class LocalLlmManager(private val context: Context) {
     companion object {
         private const val KEY_ACTIVE_MODEL = "active_model_name"
         private const val KEY_HF_TOKEN = "hf_token"
+        private const val MAX_CONTEXT_TOKENS = 2048
+        private const val MAX_PROMPT_CHARS = 4200
     }
 }
