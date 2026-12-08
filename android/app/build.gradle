@@ -116,5 +116,9 @@ dependencies {
     // JSON parsing
     implementation 'org.json:json:20240303'
 
+    // Offline Wake-Word / Keyword Spotting (Vosk Kaldi)
+    implementation 'com.alphacephei:vosk-android:0.3.47'
+    implementation 'net.java.dev.jna:jna:5.13.0@aar'
+
     debugImplementation 'androidx.compose.ui:ui-tooling'
 }

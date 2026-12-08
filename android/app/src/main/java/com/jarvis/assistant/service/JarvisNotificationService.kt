@@ -65,6 +65,21 @@ class JarvisNotificationService : NotificationListenerService() {
                 remoteInput = replyAction.second
             )
         }
+        synchronized(recentLog) {
+            recentLog.addFirst(
+                CachedNotification(
+                    key = sbn.key,
+                    packageName = sbn.packageName,
+                    sender = title,
+                    message = text,
+                    canReply = replyAction != null,
+                    timestampMs = now
+                )
+            )
+            while (recentLog.size > 20) {
+                recentLog.removeLast()
+            }
+        }
 
         scope.launch {
             JarvisCoreService.onIncomingNotification(
@@ -104,6 +119,15 @@ class JarvisNotificationService : NotificationListenerService() {
         val remoteInput: RemoteInput
     )
 
+    data class CachedNotification(
+        val key: String,
+        val packageName: String,
+        val sender: String,
+        val message: String,
+        val canReply: Boolean,
+        val timestampMs: Long
+    )
+
     companion object {
         @Volatile
         var instance: JarvisNotificationService? = null
@@ -111,6 +135,19 @@ class JarvisNotificationService : NotificationListenerService() {
 
         private val pendingReplies = ConcurrentHashMap<String, PendingReply>()
         private val recentNotifications = ConcurrentHashMap<String, Long>()
+        private val recentLog = ArrayDeque<CachedNotification>()
+
+        fun getRecentNotifications(limit: Int = 10): List<CachedNotification> =
+            synchronized(recentLog) { recentLog.take(limit) }
+
+        fun sendInlineReplyBySender(senderQuery: String, replyText: String): Pair<Boolean, String> {
+            val match = pendingReplies.values.firstOrNull {
+                it.sender.contains(senderQuery, ignoreCase = true)
+            } ?: return false to "No replyable notification found from '$senderQuery'."
+            val ok = sendInlineReply(match.key, replyText)
+            return if (ok) true to "Replied to ${match.sender}: \"$replyText\""
+            else false to "Failed to send inline reply to ${match.sender}."
+        }
 
         fun sendInlineReply(sbnKey: String, replyText: String): Boolean {
             val pending = pendingReplies[sbnKey] ?: return false

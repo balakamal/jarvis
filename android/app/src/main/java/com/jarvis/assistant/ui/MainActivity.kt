@@ -15,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -81,6 +82,7 @@ import com.jarvis.assistant.BuildConfig
 import com.jarvis.assistant.JarvisApp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.jarvis.assistant.audio.BudsAudioManager
+import com.jarvis.assistant.audio.HotwordState
 import com.jarvis.assistant.brain.AppUpdateManager
 import com.jarvis.assistant.brain.AppUpdateState
 import com.jarvis.assistant.brain.ConversationMessage
@@ -119,6 +121,7 @@ private enum class RestrictedPermissionType(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         JarvisCoreService.start(this)
 
         setContent {
@@ -218,6 +221,7 @@ fun JarvisHudScreen() {
     }
     var isAccessEnabled by remember { mutableStateOf(JarvisAccessibilityService.isEnabled(context)) }
     var isUsageEnabled by remember { mutableStateOf(hasUsageStatsPermission(context)) }
+    var isOverlayEnabled by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var restrictedGuideTarget by remember { mutableStateOf<RestrictedPermissionType?>(null) }
     val budsConnected by audio.earphoneConnected.collectAsState()
     val budsName = remember(budsConnected) { audio.getConnectedEarphoneName() ?: "Buds 3" }
@@ -227,6 +231,7 @@ fun JarvisHudScreen() {
     ) {
         // Re-promote foreground service with newly granted mic/bluetooth types
         JarvisCoreService.start(context)
+        JarvisCoreService.refreshHotword()
         audio.refreshEarphoneStatus()
     }
 
@@ -237,6 +242,7 @@ fun JarvisHudScreen() {
                 isNotifEnabled = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
                 isAccessEnabled = JarvisAccessibilityService.isEnabled(context)
                 isUsageEnabled = hasUsageStatsPermission(context)
+                isOverlayEnabled = Settings.canDrawOverlays(context)
                 if ((restrictedGuideTarget == RestrictedPermissionType.ACCESSIBILITY && isAccessEnabled) ||
                     (restrictedGuideTarget == RestrictedPermissionType.NOTIFICATION_LISTENER && isNotifEnabled)
                 ) {
@@ -252,7 +258,10 @@ fun JarvisHudScreen() {
     LaunchedEffect(Unit) {
         val perms = mutableListOf(
             Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.READ_CALENDAR
+            Manifest.permission.READ_CALENDAR,
+            Manifest.permission.WRITE_CALENDAR,
+            Manifest.permission.READ_CONTACTS,
+            Manifest.permission.CALL_PHONE
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             perms.add(Manifest.permission.BLUETOOTH_CONNECT)
@@ -370,7 +379,7 @@ fun JarvisHudScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
         ) {
             // Minimal Header
             Row(
@@ -924,6 +933,79 @@ fun JarvisHudScreen() {
                             }
                         }
                         item {
+                            val hotwordState by JarvisCoreService.hotwordState.collectAsState()
+                            var hotwordEnabled by remember {
+                                mutableStateOf(JarvisCoreService.isHotwordEnabled(context))
+                            }
+                            var geminiKeyInput by remember {
+                                mutableStateOf(brain.getGeminiApiKey())
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color(0xFF111827),
+                                border = BorderStroke(1.dp, Color(0xFF1F2937))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        "Wake Word (\"Jarvis\") & Agent",
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                    val statusLabel = when (val s = hotwordState) {
+                                        is HotwordState.Listening -> "Listening for \"Jarvis\" (phone mic)"
+                                        is HotwordState.Paused -> "Paused during active voice command"
+                                        is HotwordState.Ready -> "Model ready (toggle on to listen)"
+                                        is HotwordState.Downloading -> "Downloading wake-word model ${(s.progress * 100).toInt()}%"
+                                        is HotwordState.ModelMissing -> "Wake-word model not downloaded (~40 MB)"
+                                        is HotwordState.Error -> "Error: ${s.message}"
+                                    }
+                                    Text(statusLabel, color = Color(0xFF94A3B8), fontSize = 12.sp)
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Always-on \"Jarvis\" wake", color = Color(0xFFE2E8F0), fontSize = 14.sp)
+                                        Switch(
+                                            checked = hotwordEnabled,
+                                            onCheckedChange = { checked ->
+                                                hotwordEnabled = checked
+                                                JarvisCoreService.setHotwordEnabled(checked)
+                                            }
+                                        )
+                                    }
+
+                                    if (hotwordState is HotwordState.ModelMissing || hotwordState is HotwordState.Error) {
+                                        Button(
+                                            onClick = { JarvisCoreService.downloadHotwordModel() },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Download Offline Wake-Word Model")
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = geminiKeyInput,
+                                        onValueChange = { geminiKeyInput = it },
+                                        label = { Text("Gemini API Key (optional cloud fallback)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedButton(
+                                        onClick = { brain.saveGeminiApiKey(geminiKeyInput) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Save Gemini Key")
+                                    }
+                                }
+                            }
+                        }
+                        item {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = Color(0xFF111827),
@@ -931,6 +1013,13 @@ fun JarvisHudScreen() {
                             ) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text("One UI 9 Permissions", fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    PermissionRow("Appear on Top (Overlay)", isOverlayEnabled) {
+                                        val intent = Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            android.net.Uri.parse("package:${context.packageName}")
+                                        )
+                                        context.startActivity(intent)
+                                    }
                                     PermissionRow("Notification Auto-Reply", isNotifEnabled) {
                                         if (!isNotifEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                             restrictedGuideTarget = RestrictedPermissionType.NOTIFICATION_LISTENER

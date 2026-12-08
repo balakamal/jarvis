@@ -19,23 +19,34 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisApp
 import com.jarvis.assistant.audio.BudsAudioManager
+import com.jarvis.assistant.audio.HotwordManager
+import com.jarvis.assistant.audio.HotwordState
 import com.jarvis.assistant.brain.CalendarWatcher
 import com.jarvis.assistant.brain.ConversationStore
 import com.jarvis.assistant.brain.JarvisBrain
 import com.jarvis.assistant.brain.UsageHabitTracker
 import com.jarvis.assistant.data.InteractionLogEntity
+import com.jarvis.assistant.ui.JarvisOverlayManager
 import com.jarvis.assistant.ui.MainActivity
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 class JarvisCoreService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var budsAudio: BudsAudioManager
+    private lateinit var hotwordManager: HotwordManager
+    private lateinit var overlayManager: JarvisOverlayManager
+
+    @Volatile
+    private var pendingConfirmation: CompletableDeferred<Boolean>? = null
 
     companion object {
         private const val TAG = "JarvisCoreService"
@@ -48,6 +59,26 @@ class JarvisCoreService : Service() {
 
         @Volatile
         private var activeInstance: JarvisCoreService? = null
+
+        private val _hotwordState = MutableStateFlow<HotwordState>(HotwordState.ModelMissing)
+        val hotwordState: StateFlow<HotwordState> = _hotwordState
+
+        fun isHotwordEnabled(context: Context): Boolean =
+            activeInstance?.hotwordManager?.isEnabled()
+                ?: context.getSharedPreferences("jarvis_hotword", Context.MODE_PRIVATE)
+                    .getBoolean("hotword_enabled", true)
+
+        fun setHotwordEnabled(enabled: Boolean) {
+            activeInstance?.hotwordManager?.setEnabled(enabled)
+        }
+
+        fun downloadHotwordModel() {
+            activeInstance?.hotwordManager?.downloadModel()
+        }
+
+        fun refreshHotword() {
+            activeInstance?.hotwordManager?.startListening()
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, JarvisCoreService::class.java)
@@ -183,11 +214,28 @@ class JarvisCoreService : Service() {
         super.onCreate()
         activeInstance = this
         budsAudio = BudsAudioManager(this)
+        overlayManager = JarvisOverlayManager(
+            context = this,
+            onFollowUpMic = { handleVoiceSession(spokenPrompt = null) },
+            onSubmitText = { text -> handleTextSession(text) },
+            onConfirmAction = { approved -> pendingConfirmation?.complete(approved) },
+            onDismissed = {
+                pendingConfirmation?.complete(false)
+                hotwordManager.resumeAfterVoiceCommand()
+            }
+        )
+        hotwordManager = HotwordManager(this) {
+            handleVoiceSession(spokenPrompt = if (budsAudio.isEarphonesConnected()) "Yes?" else null)
+        }
+        scope.launch {
+            hotwordManager.state.collect { _hotwordState.value = it }
+        }
         createNotificationChannel()
         if (!promoteToForeground(fromBoot = false)) {
             stopSelf()
             return
         }
+        hotwordManager.startListening()
         startProactiveLoop()
     }
 
@@ -255,21 +303,80 @@ class JarvisCoreService : Service() {
     }
 
     private fun handleManualVoiceTrigger() {
+        handleVoiceSession(spokenPrompt = if (budsAudio.isEarphonesConnected()) "Listening." else null)
+    }
+
+    private fun handleVoiceSession(spokenPrompt: String?) {
         scope.launch {
-            val query = budsAudio.askAndListen("Listening.", listenTimeoutMs = 8_000L)
-            if (!query.isNullOrBlank()) {
-                ConversationStore.addUserMessage(query)
-                val thinkingId = ConversationStore.startJarvisThinking("Understanding request…")
-                val history = ConversationStore.getRecentHistory()
-                val response = JarvisBrain.getInstance(applicationContext).processUserQuery(
-                    query = query,
-                    history = history,
-                    onStageChange = { stage -> ConversationStore.updateThinkingStage(thinkingId, stage) }
-                )
-                ConversationStore.completeJarvisMessage(thinkingId, response)
-                budsAudio.speak(response)
+            hotwordManager.pauseForVoiceCommand()
+            try {
+                overlayManager.showListening("Listening…")
+                val query = if (!spokenPrompt.isNullOrBlank()) {
+                    budsAudio.askAndListen(spokenPrompt, listenTimeoutMs = 8_000L)
+                } else {
+                    budsAudio.listenOnce(timeoutMs = 8_000L)
+                }
+                if (query.isNullOrBlank()) {
+                    overlayManager.showError("Didn't catch that.")
+                    return@launch
+                }
+                executeAgentQuery(query, speakResult = true)
+            } finally {
+                hotwordManager.resumeAfterVoiceCommand()
             }
         }
+    }
+
+    private fun handleTextSession(query: String) {
+        scope.launch {
+            hotwordManager.pauseForVoiceCommand()
+            try {
+                executeAgentQuery(query, speakResult = false)
+            } finally {
+                hotwordManager.resumeAfterVoiceCommand()
+            }
+        }
+    }
+
+    private suspend fun executeAgentQuery(query: String, speakResult: Boolean) {
+        overlayManager.setUserQuery(query)
+        ConversationStore.addUserMessage(query)
+        val thinkingId = ConversationStore.startJarvisThinking("Thinking…")
+        val history = ConversationStore.getRecentHistory()
+
+        val response = JarvisBrain.getInstance(applicationContext).processUserQuery(
+            query = query,
+            history = history,
+            onStageChange = { stage ->
+                ConversationStore.updateThinkingStage(thinkingId, stage)
+                overlayManager.updateStage(stage)
+            },
+            onConfirmAction = { confirmPrompt ->
+                val deferred = CompletableDeferred<Boolean>()
+                pendingConfirmation = deferred
+                overlayManager.showConfirmation(confirmPrompt)
+                // Also allow hands-free voice confirmation if Buds are connected
+                val voiceJob = scope.launch {
+                    val spoken = budsAudio.askAndListen(confirmPrompt, listenTimeoutMs = 6_000L)?.lowercase()
+                    if (!spoken.isNullOrBlank() && !deferred.isCompleted) {
+                        val approved = spoken.contains("yes") || spoken.contains("confirm") ||
+                            spoken.contains("send") || spoken.contains("do it") || spoken == "ok"
+                        deferred.complete(approved)
+                    }
+                }
+                val result = deferred.await()
+                voiceJob.cancel()
+                pendingConfirmation = null
+                result
+            }
+        )
+
+        ConversationStore.completeJarvisMessage(thinkingId, response)
+        if (speakResult) {
+            overlayManager.showSpeaking(response)
+            budsAudio.speak(response)
+        }
+        overlayManager.showDone(response)
     }
 
     private fun startProactiveLoop() {
@@ -354,6 +461,8 @@ class JarvisCoreService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         if (activeInstance == this) activeInstance = null
+        overlayManager.dismiss()
+        hotwordManager.release()
         budsAudio.release()
         scope.cancel()
     }

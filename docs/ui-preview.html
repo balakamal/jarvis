@@ -65,6 +65,9 @@
       <button id="simResetBtn" class="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--card)] border border-[var(--card-border)] text-[var(--foreground)] hover:opacity-90 transition">
         Welcome State
       </button>
+      <button id="simOverlayBtn" class="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--card)] border border-[var(--card-border)] text-[#93C5FD] hover:opacity-90 transition">
+        Say "Jarvis" (Overlay)
+      </button>
       <label class="flex items-center gap-1.5 text-xs text-[var(--muted-foreground)] pl-1 cursor-pointer">
         <input id="reducedMotionToggle" type="checkbox" class="accent-[var(--primary)]" />
         Reduced Motion
@@ -108,6 +111,25 @@
 
     <!-- Viewport -->
     <div id="screenContent" class="relative z-10 flex-1 overflow-y-auto no-scrollbar px-4 pb-40"></div>
+
+    <!-- Gemini-Style Floating Overlay Sheet Preview -->
+    <div id="overlaySheet" class="hidden absolute inset-x-3 bottom-4 z-30 rounded-[28px] bg-[#121418]/95 border border-[#2A2E37] p-4 shadow-2xl space-y-2.5 enter-anim">
+      <div class="flex items-center gap-2.5">
+        <div class="w-7 h-7 rounded-full border border-[#93C5FD]/80 bg-gradient-to-br from-[#93C5FD]/70 to-[#C4B5FD]/30 animate-pulse"></div>
+        <div class="flex-1">
+          <div class="text-sm font-semibold text-[#F4F4F5]">Jarvis</div>
+          <div id="overlayStatus" class="text-xs text-[#93C5FD]">Listening…</div>
+        </div>
+        <button id="overlayCloseBtn" class="w-7 h-7 rounded-full hover:bg-white/10 text-[#A1A1AA] text-sm">✕</button>
+      </div>
+      <div id="overlayQuery" class="hidden text-xs text-[#A1A1AA]"></div>
+      <div id="overlaySteps" class="flex flex-wrap gap-1.5"></div>
+      <div id="overlayBody" class="text-sm text-[#F4F4F5] leading-5"></div>
+      <div id="overlayConfirmRow" class="hidden flex gap-2 pt-1">
+        <button id="overlayCancelBtn" class="flex-1 py-1.5 rounded-full border border-[#3F4451] text-xs text-[#D4D4D8]">Cancel</button>
+        <button id="overlayApproveBtn" class="flex-1 py-1.5 rounded-full bg-[#93C5FD] text-[#0D0E10] text-xs font-semibold">Confirm</button>
+      </div>
+    </div>
 
     <!-- Floating Bottom Command + Capsule Navbar -->
     <div class="absolute bottom-0 inset-x-0 z-20 px-4 pb-5 pt-8 pointer-events-none"
@@ -458,9 +480,21 @@
               <div class="text-xs text-[#34D399]">Ready: gemma-3n-E2B-it-int4.task (1,420 MB)</div>
             </div>
 
+            <!-- Wake Word & Agent Card -->
+            <div class="p-4 rounded-[20px] bg-[#111827] border border-[#1F2937] space-y-2">
+              <div class="text-sm font-semibold text-white">Wake Word ("Jarvis") &amp; Agent</div>
+              <div class="text-xs text-[#94A3B8]">Listening for "Jarvis" (phone mic)</div>
+              <div class="flex justify-between items-center text-xs text-[#E2E8F0]">
+                <span>Always-on "Jarvis" wake</span>
+                <span class="px-2 py-0.5 rounded-full bg-[#34D399]/20 text-[#34D399]">On</span>
+              </div>
+              <div class="text-[11px] text-[#94A3B8]">Gemini API Key (optional cloud fallback) · Configured</div>
+            </div>
+
             <!-- One UI 9 Permissions -->
             <div class="p-4 rounded-[20px] bg-[#111827] border border-[#1F2937] space-y-2">
               <div class="text-sm font-semibold text-white">One UI 9 Permissions</div>
+              <div class="text-xs text-[#4ADE80]">Appear on Top (Overlay) · Active</div>
               <div class="text-xs text-[#4ADE80]">Notification Auto-Reply · Active</div>
               <div class="text-xs text-[#4ADE80]">Hands-Free Accessibility · Active</div>
               <div class="text-xs text-[#4ADE80]">App Usage Habits · Active</div>
@@ -515,6 +549,34 @@
       render();
     };
     document.getElementById('reducedMotionToggle').onchange = e => phoneFrame.classList.toggle('reduced-motion', e.target.checked);
+
+    const overlaySheet = document.getElementById('overlaySheet');
+    const overlayStatus = document.getElementById('overlayStatus');
+    const overlayQuery = document.getElementById('overlayQuery');
+    const overlaySteps = document.getElementById('overlaySteps');
+    const overlayBody = document.getElementById('overlayBody');
+    const overlayConfirmRow = document.getElementById('overlayConfirmRow');
+    document.getElementById('overlayCloseBtn').onclick = () => overlaySheet.classList.add('hidden');
+    document.getElementById('overlayCancelBtn').onclick = () => {
+      overlayConfirmRow.classList.add('hidden');
+      overlayStatus.textContent = 'Done';
+      overlayBody.textContent = 'Okay, I cancelled that action.';
+    };
+    document.getElementById('overlayApproveBtn').onclick = () => {
+      overlayConfirmRow.classList.add('hidden');
+      overlayStatus.textContent = 'Done';
+      overlaySteps.innerHTML += '<span class="px-2 py-0.5 rounded-lg bg-[#1E2128] border border-[#2E333D] text-[11px] text-[#34D399]">✓ reply_notification</span>';
+      overlayBody.textContent = 'Replied to Rahul: "Joining in 2 mins".';
+    };
+    document.getElementById('simOverlayBtn').onclick = () => {
+      overlaySheet.classList.remove('hidden');
+      overlayStatus.textContent = 'Confirm action';
+      overlayQuery.classList.remove('hidden');
+      overlayQuery.textContent = '“Reply to Rahul that I am joining in 2 mins”';
+      overlaySteps.innerHTML = '<span class="px-2 py-0.5 rounded-lg bg-[#1E2128] border border-[#2E333D] text-[11px] text-[#CBD5E1]">✓ read_notifications</span>';
+      overlayBody.textContent = 'Reply to Rahul: "Joining in 2 mins"?';
+      overlayConfirmRow.classList.remove('hidden');
+    };
 
     render();
   </script>
