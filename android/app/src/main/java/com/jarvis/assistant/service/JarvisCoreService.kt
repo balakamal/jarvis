@@ -80,6 +80,11 @@ class JarvisCoreService : Service() {
             activeInstance?.hotwordManager?.startListening()
         }
 
+        fun enrollVoice(onPrompt: (Int) -> Unit, onComplete: (Boolean) -> Unit) {
+            activeInstance?.hotwordManager?.enrollOwnerVoice(onPrompt, onComplete)
+                ?: onComplete(false)
+        }
+
         fun start(context: Context) {
             val intent = Intent(context, JarvisCoreService::class.java)
             try {

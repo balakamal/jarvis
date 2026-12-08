@@ -83,6 +83,7 @@ import com.jarvis.assistant.JarvisApp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.jarvis.assistant.audio.BudsAudioManager
 import com.jarvis.assistant.audio.HotwordState
+import com.jarvis.assistant.audio.SpeakerVoiceprint
 import com.jarvis.assistant.brain.AppUpdateManager
 import com.jarvis.assistant.brain.AppUpdateState
 import com.jarvis.assistant.brain.ConversationMessage
@@ -940,6 +941,10 @@ fun JarvisHudScreen() {
                             var geminiKeyInput by remember {
                                 mutableStateOf(brain.getGeminiApiKey())
                             }
+                            var isVoiceEnrolled by remember {
+                                mutableStateOf(SpeakerVoiceprint.isEnrolled(context))
+                            }
+                            var enrollPromptText by remember { mutableStateOf<String?>(null) }
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = Color(0xFF111827),
@@ -986,6 +991,52 @@ fun JarvisHudScreen() {
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text("Download Offline Wake-Word Model")
+                                        }
+                                    }
+
+                                    Text(
+                                        text = enrollPromptText ?: if (isVoiceEnrolled) {
+                                            "Voiceprint enrolled: only your voice triggers \"Jarvis\""
+                                        } else {
+                                            "Voiceprint not enrolled (any voice saying \"Jarvis\" can wake)"
+                                        },
+                                        color = if (isVoiceEnrolled) Color(0xFF34D399) else Color(0xFF94A3B8),
+                                        fontSize = 12.sp
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                JarvisCoreService.enrollVoice(
+                                                    onPrompt = { step ->
+                                                        enrollPromptText = "Say \"Jarvis\" now ($step/3)…"
+                                                    },
+                                                    onComplete = { ok ->
+                                                        isVoiceEnrolled = SpeakerVoiceprint.isEnrolled(context)
+                                                        enrollPromptText = if (ok) {
+                                                            "Voiceprint saved!"
+                                                        } else {
+                                                            "Enrollment failed — speak clearly & retry."
+                                                        }
+                                                    }
+                                                )
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(if (isVoiceEnrolled) "Re-enroll Voice" else "Enroll My Voice (3×)")
+                                        }
+                                        if (isVoiceEnrolled) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    SpeakerVoiceprint.clear(context)
+                                                    isVoiceEnrolled = false
+                                                    enrollPromptText = null
+                                                }
+                                            ) {
+                                                Text("Clear")
+                                            }
                                         }
                                     }
 
