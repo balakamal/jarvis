@@ -1,11 +1,14 @@
 package com.jarvis.assistant.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
@@ -102,5 +105,16 @@ class JarvisAccessibilityService : AccessibilityService() {
             private set
 
         fun isEnabled(): Boolean = instance != null
+
+        fun isEnabled(context: Context): Boolean {
+            if (instance != null) return true
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+                ?: return false
+            val enabledServices = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            return enabledServices.any { info ->
+                val si = info.resolveInfo?.serviceInfo ?: return@any false
+                si.packageName == context.packageName && si.name == JarvisAccessibilityService::class.java.name
+            }
+        }
     }
 }

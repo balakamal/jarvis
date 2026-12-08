@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Listens for incoming notifications (WhatsApp, SMS, Teams, Gmail, Calendar)
@@ -33,11 +34,25 @@ class JarvisNotificationService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
         if (sbn.packageName == packageName) return
+        val flags = sbn.notification.flags
+        if ((flags and Notification.FLAG_GROUP_SUMMARY) != 0 ||
+            (flags and Notification.FLAG_ONGOING_EVENT) != 0
+        ) {
+            return
+        }
 
         val extras = sbn.notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         if (title.isBlank() && text.isBlank()) return
+
+        val dedupKey = "${sbn.key}:$text"
+        val now = System.currentTimeMillis()
+        val lastSeen = recentNotifications[dedupKey]
+        if (lastSeen != null && now - lastSeen < 15_000L) {
+            return
+        }
+        recentNotifications[dedupKey] = now
 
         val replyAction = findReplyAction(sbn.notification)
         if (replyAction != null) {
@@ -94,17 +109,19 @@ class JarvisNotificationService : NotificationListenerService() {
         var instance: JarvisNotificationService? = null
             private set
 
-        private val pendingReplies = LinkedHashMap<String, PendingReply>()
+        private val pendingReplies = ConcurrentHashMap<String, PendingReply>()
+        private val recentNotifications = ConcurrentHashMap<String, Long>()
 
         fun sendInlineReply(sbnKey: String, replyText: String): Boolean {
             val pending = pendingReplies[sbnKey] ?: return false
+            val ctx = instance?.applicationContext ?: return false
             val intent = Intent()
             val bundle = Bundle().apply {
                 putCharSequence(pending.remoteInput.resultKey, replyText)
             }
             RemoteInput.addResultsToIntent(arrayOf(pending.remoteInput), intent, bundle)
             return try {
-                pending.action.actionIntent.send(instance, 0, intent)
+                pending.action.actionIntent.send(ctx, 0, intent)
                 pendingReplies.remove(sbnKey)
                 true
             } catch (_: Exception) {

@@ -238,7 +238,20 @@ class LocalLlmManager(private val context: Context) {
         refreshState()
     }
 
-    suspend fun generate(prompt: String): String? = withContext(Dispatchers.IO) {
+    fun getActiveModelLabel(): String {
+        val fileName = getActiveModelFile()?.name ?: return "Local AI"
+        return when {
+            fileName.contains("gemma-3n", ignoreCase = true) -> "Gemma 3n"
+            fileName.contains("gemma3", ignoreCase = true) -> "Gemma 3"
+            fileName.contains("qwen", ignoreCase = true) -> "Qwen 2.5"
+            else -> fileName.substringBeforeLast('.')
+        }
+    }
+
+    suspend fun generate(
+        prompt: String,
+        history: List<Pair<String, String>> = emptyList()
+    ): String? = withContext(Dispatchers.IO) {
         val modelFile = getActiveModelFile() ?: return@withContext null
         inferenceMutex.withLock {
             try {
@@ -247,7 +260,12 @@ class LocalLlmManager(private val context: Context) {
                     llmInference = createInferenceWithGpuFallback(modelFile.absolutePath)
                     loadedModelPath = modelFile.absolutePath
                 }
-                val formatted = "You are Jarvis, a concise, helpful personal assistant on Android. Answer clearly.\n\nUser: $prompt\nAssistant:"
+                val historyBlock = if (history.isEmpty()) {
+                    ""
+                } else {
+                    history.joinToString("\n") { (u, a) -> "User: $u\nAssistant: $a" } + "\n"
+                }
+                val formatted = "You are Jarvis, a concise, helpful personal assistant on Android. Answer clearly and remember the conversation context.\n\n${historyBlock}User: $prompt\nAssistant:"
                 llmInference?.generateResponse(formatted)?.trim()?.takeIf { it.isNotBlank() }
             } catch (e: Exception) {
                 "Local model error: ${e.message}"

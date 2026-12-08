@@ -69,7 +69,7 @@ class JarvisBrain private constructor(private val context: Context) {
             AutoReplyDecision(
                 shouldAutoSend = false,
                 shouldAskUserViaBuds = true,
-                suggestedReply = "Got your message, I will get back to you shortly.",
+                suggestedReply = "",
                 confidence = 0.55f
             )
         } else {
@@ -82,14 +82,20 @@ class JarvisBrain private constructor(private val context: Context) {
         }
     }
 
-    suspend fun processUserQuery(query: String): String {
+    suspend fun processUserQuery(
+        query: String,
+        history: List<Pair<String, String>> = emptyList(),
+        onStageChange: (String) -> Unit = {}
+    ): String {
         val lower = query.lowercase(Locale.US)
         val reply = when {
             lower.contains("time") || lower.contains("date") -> {
+                onStageChange("Checking time & date…")
                 SimpleDateFormat("EEEE, MMM d 'at' h:mm a", Locale.US).format(Date())
             }
 
             lower.contains("suggest") || lower.contains("habit") -> {
+                onStageChange("Checking your app habits…")
                 val cal = Calendar.getInstance()
                 val top = dao.getTopAppsForHour(cal.get(Calendar.HOUR_OF_DAY)).firstOrNull()
                 if (top != null) {
@@ -101,15 +107,23 @@ class JarvisBrain private constructor(private val context: Context) {
 
             lower.startsWith("open ") -> {
                 val target = lower.removePrefix("open ").trim()
+                onStageChange("Opening $target…")
                 openAppByName(target)
                 "Opening $target."
             }
 
             lower.startsWith("search ") || lower.contains("weather") || lower.contains("news") || lower.contains("who is") || lower.contains("what is") -> {
-                searchInternet(query) ?: "I couldn't reach the internet right now."
+                onStageChange("Searching DuckDuckGo…")
+                searchInternet(query) ?: run {
+                    onStageChange("Thinking with ${localLlm.getActiveModelLabel()}…")
+                    generateWithLocalModel(query, history)
+                }
             }
 
-            else -> generateWithLocalModel(query)
+            else -> {
+                onStageChange("Thinking with ${localLlm.getActiveModelLabel()}…")
+                generateWithLocalModel(query, history)
+            }
         }
 
         dao.insertLog(
@@ -159,8 +173,11 @@ class JarvisBrain private constructor(private val context: Context) {
         }
     }
 
-    private suspend fun generateWithLocalModel(prompt: String): String {
-        return localLlm.generate(prompt)
-            ?: "No local AI model loaded yet. Open System -> Local AI Model to download Qwen 2.5 (1.5B) or import a .task file."
+    private suspend fun generateWithLocalModel(
+        prompt: String,
+        history: List<Pair<String, String>> = emptyList()
+    ): String {
+        return localLlm.generate(prompt, history)
+            ?: "No local AI model loaded yet. Open System → Local AI Model to download Gemma 3n / Qwen 2.5 or import a .task file."
     }
 }

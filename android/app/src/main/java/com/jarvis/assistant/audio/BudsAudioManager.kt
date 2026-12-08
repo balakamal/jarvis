@@ -19,9 +19,12 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
@@ -37,6 +40,7 @@ import kotlin.coroutines.resume
 class BudsAudioManager(private val context: Context) {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val audioMutex = Mutex()
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
 
@@ -45,6 +49,9 @@ class BudsAudioManager(private val context: Context) {
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening
+
+    private val _isSpeaking = MutableStateFlow(false)
+    val isSpeaking: StateFlow<Boolean> = _isSpeaking
 
     init {
         initTts()
@@ -98,41 +105,66 @@ class BudsAudioManager(private val context: Context) {
 
     suspend fun speak(text: String) {
         if (!isTtsReady || text.isBlank()) return
-        withContext(Dispatchers.Main) {
-            suspendCancellableCoroutine<Unit> { cont ->
-                val utteranceId = UUID.randomUUID().toString()
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) {}
-                    override fun onDone(id: String?) {
-                        if (id == utteranceId && cont.isActive) cont.resume(Unit)
-                    }
+        _isSpeaking.value = true
+        try {
+            withContext(Dispatchers.Main) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    val utteranceId = UUID.randomUUID().toString()
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {}
+                        override fun onDone(id: String?) {
+                            if (id == utteranceId && cont.isActive) cont.resume(Unit)
+                        }
 
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(id: String?) {
-                        if (id == utteranceId && cont.isActive) cont.resume(Unit)
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) {
+                            if (id == utteranceId && cont.isActive) cont.resume(Unit)
+                        }
+                    })
+                    cont.invokeOnCancellation {
+                        tts?.stop()
                     }
-                })
-                tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                }
             }
+        } finally {
+            _isSpeaking.value = false
         }
+    }
+
+    fun stopSpeaking() {
+        tts?.stop()
+        _isSpeaking.value = false
     }
 
     /**
      * Speaks a prompt through Buds 3, then briefly opens the Buds 3 mic
      * for [listenTimeoutMs] to capture the user's reply before restoring A2DP.
+     * Serialized with [audioMutex] so overlapping notifications never talk over each other.
      */
-    suspend fun askAndListen(prompt: String, listenTimeoutMs: Long = 8000L): String? {
-        speak(prompt)
-        return listenOnce(listenTimeoutMs)
-    }
+    suspend fun askAndListen(prompt: String, listenTimeoutMs: Long = 8000L): String? =
+        audioMutex.withLock {
+            speak(prompt)
+            listenOnceUnlocked(listenTimeoutMs)
+        }
 
-    suspend fun listenOnce(timeoutMs: Long = 8000L): String? {
+    suspend fun listenOnce(timeoutMs: Long = 8000L): String? =
+        audioMutex.withLock {
+            listenOnceUnlocked(timeoutMs)
+        }
+
+    private suspend fun listenOnceUnlocked(timeoutMs: Long = 8000L): String? {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
             return null
         }
+        val btConnected = refreshEarphoneStatus()
         routeMicToEarphones(true)
+        if (btConnected) {
+            // Allow Galaxy Buds 3 / Android 14+ time to switch from A2DP to SCO/BLE communication mic
+            delay(400L)
+        }
         _isListening.value = true
         return try {
             withTimeoutOrNull(timeoutMs) {

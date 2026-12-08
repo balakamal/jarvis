@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisApp
 import com.jarvis.assistant.audio.BudsAudioManager
 import com.jarvis.assistant.brain.CalendarWatcher
+import com.jarvis.assistant.brain.ConversationStore
 import com.jarvis.assistant.brain.JarvisBrain
 import com.jarvis.assistant.brain.UsageHabitTracker
 import com.jarvis.assistant.data.InteractionLogEntity
@@ -57,22 +58,88 @@ class JarvisCoreService : Service() {
             }
         }
 
-        fun requestVoiceConfirmation(
+        fun handleNotificationVoiceReply(
             context: Context,
-            prompt: String,
-            onConfirmed: () -> Unit
+            sbnKey: String,
+            sender: String,
+            message: String,
+            suggestedRuleReply: String,
+            confidence: Float
         ) {
             val svc = activeInstance ?: return
             if (!svc.budsAudio.isEarphonesConnected()) {
                 Log.d(TAG, "Earphones not connected; skipping voice prompt")
                 return
             }
+            val dao = (context.applicationContext as JarvisApp).database.jarvisDao()
+            val hasRuleReply = suggestedRuleReply.isNotBlank()
+            val prompt = if (hasRuleReply) {
+                "Message from $sender: $message. Want me to send your saved reply, say something else, or skip?"
+            } else {
+                "Message from $sender: $message. Want to reply?"
+            }
+
+            ConversationStore.addNotificationEvent("From $sender: \"$message\"")
+
             svc.scope.launch {
-                val reply = svc.budsAudio.askAndListen(prompt, listenTimeoutMs = 8_000L)?.lowercase()
-                if (reply != null && (reply.contains("yes") || reply.contains("yeah") || reply.contains("send") || reply.contains("do it"))) {
-                    onConfirmed()
+                val rawResponse = svc.budsAudio.askAndListen(prompt, listenTimeoutMs = 8_000L)?.trim()
+                if (rawResponse.isNullOrBlank()) {
+                    svc.budsAudio.speak("No reply heard, skipping.")
+                    return@launch
+                }
+
+                val lower = rawResponse.lowercase()
+                val isSkip = lower == "no" || lower == "nope" || lower.contains("skip") ||
+                    lower.contains("cancel") || lower.contains("ignore") || lower.contains("never mind")
+                if (isSkip) {
+                    svc.budsAudio.speak("Okay, skipped.")
+                    return@launch
+                }
+
+                val isAffirmOnly = lower == "yes" || lower == "yeah" || lower == "yep" ||
+                    lower == "sure" || lower == "okay" || lower == "ok" ||
+                    lower == "send" || lower == "send it" || lower == "do it"
+
+                val replyToSend: String? = when {
+                    isAffirmOnly && hasRuleReply -> suggestedRuleReply
+                    isAffirmOnly -> {
+                        val dictated = svc.budsAudio.askAndListen("What should I say?", listenTimeoutMs = 10_000L)?.trim()
+                        dictated?.takeIf { it.isNotBlank() }
+                    }
+                    else -> stripReplyPrefix(rawResponse)
+                }
+
+                if (replyToSend.isNullOrBlank()) {
+                    svc.budsAudio.speak("No reply heard, skipping.")
+                    return@launch
+                }
+
+                val sent = JarvisNotificationService.sendInlineReply(sbnKey, replyToSend)
+                if (sent) {
+                    svc.budsAudio.speak("Sent to $sender.")
+                    ConversationStore.addNotificationEvent("Replied to $sender: \"$replyToSend\"")
+                    dao.insertLog(
+                        InteractionLogEntity(
+                            source = "VOICE_REPLY",
+                            message = "Replied to $sender: $replyToSend",
+                            confidence = confidence
+                        )
+                    )
+                } else {
+                    svc.budsAudio.speak("Couldn't send the reply to $sender.")
                 }
             }
+        }
+
+        private fun stripReplyPrefix(spoken: String): String {
+            val prefixes = listOf(
+                "yes tell them ", "yes tell him ", "yes tell her ",
+                "tell them ", "tell him ", "tell her ",
+                "reply ", "say ", "yes "
+            )
+            val lower = spoken.lowercase()
+            val matched = prefixes.firstOrNull { lower.startsWith(it) }
+            return if (matched != null) spoken.drop(matched.length).trim() else spoken
         }
 
         suspend fun onIncomingNotification(
@@ -90,6 +157,7 @@ class JarvisCoreService : Service() {
             if (decision.shouldAutoSend && canDirectReply) {
                 val sent = JarvisNotificationService.sendInlineReply(sbnKey, decision.suggestedReply)
                 if (sent) {
+                    ConversationStore.addNotificationEvent("Auto-replied to $sender: \"${decision.suggestedReply}\"")
                     dao.insertLog(
                         InteractionLogEntity(
                             source = "AUTO_REPLY",
@@ -99,22 +167,14 @@ class JarvisCoreService : Service() {
                     )
                 }
             } else if (decision.shouldAskUserViaBuds && canDirectReply) {
-                requestVoiceConfirmation(
+                handleNotificationVoiceReply(
                     context = context,
-                    prompt = "Message from $sender: $message. Should I reply: ${decision.suggestedReply}?"
-                ) {
-                    if (JarvisNotificationService.sendInlineReply(sbnKey, decision.suggestedReply)) {
-                        activeInstance?.scope?.launch {
-                            dao.insertLog(
-                                InteractionLogEntity(
-                                    source = "VOICE_REPLY",
-                                    message = "Replied to $sender: ${decision.suggestedReply}",
-                                    confidence = decision.confidence
-                                )
-                            )
-                        }
-                    }
-                }
+                    sbnKey = sbnKey,
+                    sender = sender,
+                    message = message,
+                    suggestedRuleReply = decision.suggestedReply,
+                    confidence = decision.confidence
+                )
             }
         }
     }
@@ -198,7 +258,15 @@ class JarvisCoreService : Service() {
         scope.launch {
             val query = budsAudio.askAndListen("Listening.", listenTimeoutMs = 8_000L)
             if (!query.isNullOrBlank()) {
-                val response = JarvisBrain.getInstance(applicationContext).processUserQuery(query)
+                ConversationStore.addUserMessage(query)
+                val thinkingId = ConversationStore.startJarvisThinking("Understanding request…")
+                val history = ConversationStore.getRecentHistory()
+                val response = JarvisBrain.getInstance(applicationContext).processUserQuery(
+                    query = query,
+                    history = history,
+                    onStageChange = { stage -> ConversationStore.updateThinkingStage(thinkingId, stage) }
+                )
+                ConversationStore.completeJarvisMessage(thinkingId, response)
                 budsAudio.speak(response)
             }
         }

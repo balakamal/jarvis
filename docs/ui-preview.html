@@ -9,6 +9,13 @@
     :root {
       --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Inter", system-ui, sans-serif;
       --font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Inter", system-ui, sans-serif;
+      --background: #0D0E10;
+      --foreground: #F4F4F5;
+      --card: #17191D;
+      --card-border: rgba(255, 255, 255, 0.08);
+      --primary: #93C5FD;
+      --primary-foreground: #0D0E10;
+      --muted-foreground: #A1A1AA;
     }
     .font-display { font-family: var(--font-display); letter-spacing: -0.025em; }
     .font-text { font-family: var(--font-text); }
@@ -22,9 +29,9 @@
       0%, 100% { transform: scale(0.95); opacity: 0.9; }
       50% { transform: scale(1.04); opacity: 1; }
     }
-    @keyframes eqPulse {
-      0%, 100% { transform: scaleY(0.3); opacity: 0.7; }
-      50% { transform: scaleY(1); opacity: 1; }
+    @keyframes dotPulse {
+      0%, 100% { opacity: 0.25; transform: scale(0.85); }
+      50% { opacity: 1; transform: scale(1.1); }
     }
     @keyframes fadeSlideUp {
       from { opacity: 0; transform: translateY(8px); }
@@ -32,11 +39,10 @@
     }
     .mesh-spin { animation: meshSpin 10s linear infinite; }
     .float-breathe { animation: floatBreathe 3.8s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
-    .eq-1 { animation: eqPulse 0.68s ease-in-out infinite; }
-    .eq-2 { animation: eqPulse 0.52s ease-in-out 0.12s infinite; }
-    .eq-3 { animation: eqPulse 0.64s ease-in-out 0.24s infinite; }
-    .eq-4 { animation: eqPulse 0.48s ease-in-out 0.08s infinite; }
-    .enter-anim { animation: fadeSlideUp 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    .dot-1 { animation: dotPulse 1.1s ease-in-out infinite; }
+    .dot-2 { animation: dotPulse 1.1s ease-in-out 0.2s infinite; }
+    .dot-3 { animation: dotPulse 1.1s ease-in-out 0.4s infinite; }
+    .enter-anim { animation: fadeSlideUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
     .reduced-motion * { animation: none !important; transition: none !important; }
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
@@ -47,7 +53,7 @@
   <!-- Minimal Preview Toolbar -->
   <div class="w-full max-w-4xl flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-[var(--card-border)]">
     <div class="text-xs text-[var(--muted-foreground)]">
-      <span class="font-medium text-[var(--foreground)]">Jarvis</span> · S24 Ultra Production Concept
+      <span class="font-medium text-[var(--foreground)]">Jarvis</span> · S24 Ultra Conversational UI Preview
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <button id="simBudsBtn" class="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition">
@@ -55,6 +61,9 @@
       </button>
       <button id="simMsgBtn" class="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--card)] border border-[var(--card-border)] text-[var(--foreground)] hover:opacity-90 transition">
         Incoming Message
+      </button>
+      <button id="simResetBtn" class="px-3 py-1.5 rounded-full text-xs font-medium bg-[var(--card)] border border-[var(--card-border)] text-[var(--foreground)] hover:opacity-90 transition">
+        Welcome State
       </button>
       <label class="flex items-center gap-1.5 text-xs text-[var(--muted-foreground)] pl-1 cursor-pointer">
         <input id="reducedMotionToggle" type="checkbox" class="accent-[var(--primary)]" />
@@ -73,24 +82,32 @@
 
     <!-- Status Bar -->
     <div class="relative z-10 px-7 pt-4 pb-2 flex items-center justify-between text-xs text-[#A1A1AA]">
-      <span class="font-medium text-[#F4F4F5] tabular-nums">2:34</span>
+      <span class="font-medium text-[#F4F4F5] tabular-nums">10:08</span>
       <div class="w-3 h-3 rounded-full bg-black border border-white/10"></div>
       <span id="budsPill" class="inline-flex items-center gap-1.5 text-xs font-medium text-[#A1A1AA] transition-colors">
-        <span id="budsDot" class="w-1.5 h-1.5 rounded-full bg-[#34D399]"></span>
+        <span class="w-1.5 h-1.5 rounded-full bg-[#34D399]"></span>
         Buds 3
       </span>
     </div>
 
     <!-- Minimal Header -->
-    <div class="relative z-10 px-6 pt-2 pb-1 flex items-center justify-between">
-      <div class="font-display text-[22px] font-medium text-[#F4F4F5]">Jarvis</div>
-      <button id="statusDotBtn" title="System status" class="w-8 h-8 rounded-full bg-[#17191D]/80 flex items-center justify-center text-[#A1A1AA] hover:text-[#F4F4F5] transition">
-        <span class="w-2 h-2 rounded-full bg-[#34D399]"></span>
-      </button>
+    <div class="relative z-10 px-5 pt-2 pb-2 flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <div class="font-display text-[22px] font-medium text-[#F4F4F5]">Jarvis</div>
+        <div id="headerStatusBadge"></div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="newChatBtn" class="hidden px-2.5 py-1 rounded-full bg-[#17191D] border border-white/[0.08] text-[12px] text-[#A1A1AA] hover:text-[#F4F4F5] transition">
+          ↻ New
+        </button>
+        <button id="statusDotBtn" title="System & Updates" class="w-8 h-8 rounded-full bg-[#17191D]/80 flex items-center justify-center hover:bg-[#22252B] transition">
+          <span id="systemStatusDot" class="w-2 h-2 rounded-full bg-[#93C5FD]"></span>
+        </button>
+      </div>
     </div>
 
     <!-- Viewport -->
-    <div id="screenContent" class="relative z-10 flex-1 overflow-y-auto no-scrollbar px-6 pb-40"></div>
+    <div id="screenContent" class="relative z-10 flex-1 overflow-y-auto no-scrollbar px-4 pb-40"></div>
 
     <!-- Floating Bottom Command + Capsule Navbar -->
     <div class="absolute bottom-0 inset-x-0 z-20 px-4 pb-5 pt-8 pointer-events-none"
@@ -98,26 +115,24 @@
       <div class="space-y-3 pointer-events-auto">
 
         <!-- Whisper-Quiet Command Pill -->
-        <div class="flex items-center gap-2 pl-4 pr-1.5 py-1.5 rounded-full bg-[#17191D]/90 backdrop-blur-2xl border border-white/[0.07] shadow-lg">
-          <input id="dockInput" type="text" placeholder="Ask anything..."
+        <div class="flex items-center gap-2 pl-4 pr-1.5 py-1.5 rounded-full bg-[#17191D]/90 backdrop-blur-2xl border border-white/[0.10] shadow-lg">
+          <input id="dockInput" type="text" placeholder="Ask Jarvis anything..."
                  class="flex-1 bg-transparent text-[14px] text-[#F4F4F5] placeholder-[#71717A] focus:outline-none min-w-0" />
           <button id="dockMicBtn" aria-label="Voice input"
-                  class="w-9 h-9 rounded-full bg-[#22252B]/80 text-[#93C5FD] flex items-center justify-center hover:bg-[#2A2E36] transition active:scale-95 shrink-0">
+                  class="w-9 h-9 rounded-full bg-[#22252B] text-[#93C5FD] flex items-center justify-center hover:bg-[#2A2E36] transition active:scale-95 shrink-0">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
               <path stroke-linecap="round" stroke-linejoin="round" d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/>
             </svg>
           </button>
           <button id="dockSendBtn" aria-label="Send"
-                  class="w-9 h-9 rounded-full bg-[#F4F4F5] text-[#0D0E10] flex items-center justify-center transition hover:opacity-90 active:scale-95 shrink-0">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M13 6l6 6-6 6"/>
-            </svg>
+                  class="px-4 h-9 rounded-full bg-[#93C5FD] text-[#0D0E10] text-[13px] font-semibold flex items-center justify-center transition hover:opacity-90 active:scale-95 shrink-0">
+            Ask
           </button>
         </div>
 
         <!-- Floating Liquid Glass Capsule Navbar -->
-        <div class="relative p-1 rounded-full bg-[#17191D]/80 backdrop-blur-2xl border border-white/[0.08] shadow-2xl">
+        <div class="relative p-1 rounded-full bg-[#17191D]/80 backdrop-blur-2xl border border-white/[0.10] shadow-2xl">
           <div id="navSlider"
                class="absolute top-1 bottom-1 left-1 rounded-full bg-[#22252B] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
                style="width: calc((100% - 8px) / 4); transform: translateX(0%);">
@@ -139,13 +154,13 @@
               <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 1 1-18 0 9 9 0 0 1 18 0z"/>
               </svg>
-              <span class="text-[11px]">Activity</span>
+              <span class="text-[11px]">Memory</span>
             </button>
             <button data-tab="perms" data-idx="3" class="nav-btn h-11 rounded-full flex flex-col items-center justify-center gap-0.5 transition-colors">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 1 0 0 4m0-4a2 2 0 1 1 0 4m-6 8a2 2 0 1 0 0-4m0 4a2 2 0 1 1 0-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 1 0 0-4m0 4a2 2 0 1 1 0-4m0 4v2m0-6V4"/>
               </svg>
-              <span class="text-[11px]">Settings</span>
+              <span class="text-[11px]">System</span>
             </button>
           </div>
         </div>
@@ -159,18 +174,23 @@
       tab: 'hud',
       tabIdx: 0,
       orbMode: 'idle',
-      replyText: 'Good afternoon. Sprint Standup begins in 5 minutes — I’ll join automatically.',
-      subText: 'On-device',
-      pendingConfirm: null,
+      updateAvailable: true,
+      updateDownloaded: false,
+      messages: [
+        { id: 1, role: 'user', text: 'What is my next meeting?' },
+        { id: 2, role: 'jarvis', status: 'done', text: 'Sprint Standup starts in 12 minutes at 10:20 AM. I’ll auto-join you when it begins.' },
+        { id: 3, role: 'notif', text: 'From Rahul: "Are you joining?"' },
+        { id: 4, role: 'notif', text: 'Replied to Rahul: "Joining in 2 mins"' }
+      ],
       perms: { notif: true, access: true, usage: true, assistant: true },
       rules: [
-        { app: 'WhatsApp', sender: 'Anyone', reply: 'In a meeting right now, will call back shortly.', autoSend: false },
+        { app: 'WhatsApp', sender: '*', reply: 'In a meeting right now, will call you back shortly.', autoSend: false },
         { app: 'WhatsApp', sender: 'Mom', reply: 'Driving right now, will call once I reach.', autoSend: true }
       ],
       logs: [
-        { tag: 'Calendar', time: '2:25 PM', text: 'Armed auto-join for Sprint Standup at 2:30 PM' },
-        { tag: 'WhatsApp', time: '2:12 PM', text: 'Rahul asked "Are you joining?" · Confirmed via Buds 3' },
-        { tag: 'Web', time: '1:40 PM', text: 'Hyderabad weather · 29°C, partly cloudy' }
+        { tag: 'VOICE_REPLY', time: '10:06 AM', text: 'Replied to Rahul: Joining in 2 mins' },
+        { tag: 'CALENDAR', time: '10:05 AM', text: 'Scheduled auto-join for Sprint Standup' },
+        { tag: 'VOICE', time: '10:02 AM', text: 'Q: What is my next meeting? -> A: Sprint Standup...' }
       ]
     };
 
@@ -179,6 +199,9 @@
     const budsPill = document.getElementById('budsPill');
     const navSlider = document.getElementById('navSlider');
     const phoneFrame = document.getElementById('phoneFrame');
+    const headerStatusBadge = document.getElementById('headerStatusBadge');
+    const newChatBtn = document.getElementById('newChatBtn');
+    const systemStatusDot = document.getElementById('systemStatusDot');
 
     function updateChrome() {
       if (state.orbMode === 'listening') {
@@ -186,36 +209,51 @@
         budsPill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-[#34D399]"></span> Listening`;
         budsPill.style.color = '#34D399';
       } else {
-        edgeAura.style.opacity = state.orbMode === 'thinking' ? '0.6' : '0';
-        budsPill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-[#34D399]"></span> Buds 3`;
+        edgeAura.style.opacity = state.orbMode === 'thinking' ? '0.65' : '0';
+        budsPill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-[#93C5FD]"></span> Buds 3`;
         budsPill.style.color = '#A1A1AA';
       }
+
+      if (state.orbMode === 'idle') {
+        headerStatusBadge.innerHTML = '';
+      } else {
+        const map = {
+          listening: { label: 'Listening', color: '#34D399' },
+          thinking: { label: 'Thinking', color: '#C4B5FD' },
+          speaking: { label: 'Speaking', color: '#93C5FD' }
+        };
+        const cfg = map[state.orbMode];
+        headerStatusBadge.innerHTML = `
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#17191D] border text-[11px] font-medium"
+                style="border-color: ${cfg.color}55; color: ${cfg.color};">
+            <span class="w-1.5 h-1.5 rounded-full" style="background: ${cfg.color};"></span>
+            ${cfg.label}
+          </span>
+        `;
+      }
+
+      if (state.tab === 'hud' && state.messages.length > 0) {
+        newChatBtn.classList.remove('hidden');
+      } else {
+        newChatBtn.classList.add('hidden');
+      }
+
+      systemStatusDot.style.background = state.updateAvailable ? '#93C5FD' : '#34D399';
     }
 
     function renderOrb() {
       const listening = state.orbMode === 'listening';
-      const thinking = state.orbMode === 'thinking';
       return `
-        <div class="flex flex-col items-center justify-center pt-10 pb-8">
-          <div id="heroOrb" class="relative w-36 h-36 flex items-center justify-center cursor-pointer select-none">
+        <div class="flex flex-col items-center justify-center pt-6 pb-4">
+          <div id="heroOrb" class="relative w-32 h-32 flex items-center justify-center cursor-pointer select-none">
             <div class="absolute inset-0 rounded-full mesh-spin opacity-75 blur-xl"
-                 style="background: conic-gradient(from 0deg, #93C5FD, #C4B5FD, #34D399, #93C5FD);"></div>
+                 style="background: conic-gradient(from 0deg, #38BDF8, #818CF8, #C084FC, #2DD4BF, #38BDF8);"></div>
             <div class="relative w-24 h-24 rounded-full float-breathe flex items-center justify-center"
                  style="background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.16), rgba(147,197,253,0.12) 45%, #121316 78%); box-shadow: inset 0 0 24px rgba(147,197,253,0.22), 0 0 40px rgba(147,197,253,0.14);">
-              ${listening ? `
-                <div class="flex items-center gap-1.5 h-7">
-                  <span class="w-1 h-5 rounded-full bg-[#34D399] eq-1"></span>
-                  <span class="w-1 h-7 rounded-full bg-[#93C5FD] eq-2"></span>
-                  <span class="w-1 h-4 rounded-full bg-[#C4B5FD] eq-3"></span>
-                  <span class="w-1 h-6 rounded-full bg-[#93C5FD] eq-4"></span>
-                </div>
-              ` : thinking ? `
-                <div class="w-2.5 h-2.5 rounded-full bg-[#C4B5FD] animate-ping"></div>
-              ` : `
-                <div class="w-2 h-2 rounded-full bg-[#F4F4F5] opacity-85"></div>
-              `}
+              <div class="w-3 h-3 rounded-full ${listening ? 'bg-[#34D399]' : 'bg-[#38BDF8]'}"></div>
             </div>
           </div>
+          <div class="text-xs text-[#94A3B8] mt-1">${listening ? 'Tap orb to cancel' : 'Tap orb or pinch Buds 3'}</div>
         </div>
       `;
     }
@@ -223,148 +261,155 @@
     function runQuery(q) {
       const text = q.trim();
       if (!text) return;
+      state.tab = 'hud';
+      state.tabIdx = 0;
+      state.messages.push({ id: Date.now(), role: 'user', text });
+      const thinkingId = Date.now() + 1;
+      const lower = text.toLowerCase();
+      const stage1 = (lower.includes('search') || lower.includes('news') || lower.includes('weather'))
+        ? 'Searching DuckDuckGo…'
+        : 'Thinking with Gemma 3n…';
+
+      state.messages.push({ id: thinkingId, role: 'jarvis', status: 'thinking', stageLabel: stage1 });
       state.orbMode = 'thinking';
       updateChrome();
       render();
+      screen.scrollTop = screen.scrollHeight;
 
       setTimeout(() => {
-        const lower = text.toLowerCase();
-        let reply = `Done — handled "${text}".`;
-        let src = 'On-device';
+        let reply = `Done — handled "${text}" with full conversation context.`;
+        if (lower.includes('time') || lower.includes('date')) reply = 'It’s Tuesday, December 8 at 10:08 AM.';
+        else if (lower.includes('suggest') || lower.includes('app')) reply = 'Around this hour you usually use Microsoft Teams. Want me to open it?';
+        else if (lower.includes('news') || lower.includes('search')) reply = 'Top AI headline: On-device multimodal models now run quantized in under 1.5 GB RAM on flagship Snapdragon chips.';
+        else if (lower.includes('summarize')) reply = 'Summary: Sprint Standup starts at 10:20 AM and Rahul was notified you’re joining in 2 minutes.';
 
-        if (lower.includes('time') || lower.includes('date')) reply = 'It’s Saturday, December 5 at 2:34 PM.';
-        else if (lower.includes('habit') || lower.includes('suggest')) reply = 'You usually open Microsoft Teams around now.';
-        else if (lower.includes('weather') || lower.includes('search')) {
-          src = 'Web';
-          reply = '29°C and partly cloudy in Hyderabad.';
+        const target = state.messages.find(m => m.id === thinkingId);
+        if (target) {
+          target.status = 'done';
+          target.text = reply;
         }
-
-        state.replyText = reply;
-        state.subText = src;
-        state.logs.unshift({ tag: src, time: 'Just now', text: `${text} · ${reply}` });
+        state.logs.unshift({ tag: 'VOICE', time: 'Just now', text: `Q: ${text} -> A: ${reply}` });
         state.orbMode = 'idle';
         updateChrome();
         render();
-      }, 650);
+        screen.scrollTop = screen.scrollHeight;
+      }, 1300);
     }
 
     function render() {
       navSlider.style.transform = `translateX(${state.tabIdx * 100}%)`;
       document.querySelectorAll('.nav-btn').forEach(btn => {
         const active = btn.dataset.tab === state.tab;
-        btn.style.color = active ? '#F4F4F5' : '#71717A';
+        btn.style.color = active ? '#93C5FD' : '#A1A1AA';
         btn.style.fontWeight = active ? '600' : '400';
       });
+      updateChrome();
 
       if (state.tab === 'hud') {
-        screen.innerHTML = `
-          <div class="enter-anim flex flex-col">
-            ${renderOrb()}
-
-            <!-- Cardless Editorial Response -->
-            <div class="text-center px-2 space-y-2">
-              <div class="font-display text-[20px] leading-[1.38] font-normal text-[#F4F4F5]">
-                ${state.replyText}
+        if (state.messages.length === 0) {
+          screen.innerHTML = `
+            <div class="enter-anim flex flex-col items-center pt-4">
+              ${renderOrb()}
+              <div class="text-center mt-2 space-y-1.5">
+                <div class="font-display text-[20px] text-[#F4F4F5]">Ready when you are.</div>
+                <div class="text-[13px] text-[#A1A1AA]">Pinch Buds 3, tap the orb, or ask anything below.</div>
               </div>
-              <div class="text-xs text-[#71717A]">${state.subText}</div>
+              <div class="mt-6 flex flex-wrap justify-center gap-2">
+                <button class="starter-chip px-3 py-2 rounded-[14px] bg-[#17191D] border border-white/[0.10] text-xs text-[#D4D4D8] hover:border-[#93C5FD]/40 transition" data-q="What time is it?">What time is it?</button>
+                <button class="starter-chip px-3 py-2 rounded-[14px] bg-[#17191D] border border-white/[0.10] text-xs text-[#D4D4D8] hover:border-[#93C5FD]/40 transition" data-q="Suggest an app for now">Suggest an app for now</button>
+                <button class="starter-chip px-3 py-2 rounded-[14px] bg-[#17191D] border border-white/[0.10] text-xs text-[#D4D4D8] hover:border-[#93C5FD]/40 transition" data-q="Search latest AI news">Search latest AI news</button>
+              </div>
             </div>
-
-            ${state.pendingConfirm ? `
-              <div class="mt-6 p-4 rounded-2xl bg-[#17191D] border border-white/[0.08] space-y-3 enter-anim">
-                <div class="text-xs text-[#93C5FD] font-medium">WhatsApp · ${state.pendingConfirm.sender}</div>
-                <div class="text-sm text-[#F4F4F5] leading-relaxed">${state.pendingConfirm.prompt}</div>
-                <div class="flex gap-2">
-                  <button id="confirmYes" class="flex-1 py-2.5 rounded-full bg-[#F4F4F5] text-[#0D0E10] text-xs font-semibold">Send</button>
-                  <button id="confirmNo" class="px-5 py-2.5 rounded-full bg-[#22252B] text-[#F4F4F5] text-xs font-medium">Dismiss</button>
-                </div>
-              </div>
-            ` : `
-              <!-- Whisper-quiet single contextual pill -->
-              <div class="mt-8 flex justify-center">
-                <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#17191D]/80 border border-white/[0.06] text-xs text-[#A1A1AA]">
-                  <span class="w-1.5 h-1.5 rounded-full bg-[#34D399]"></span>
-                  <span>Sprint Standup · 2:30 PM · Auto-join</span>
-                </div>
-              </div>
-            `}
-          </div>
-        `;
-
-        document.getElementById('heroOrb').onclick = () => {
-          if (state.orbMode === 'listening') {
-            state.orbMode = 'idle';
-            updateChrome();
-            render();
-          } else {
-            triggerBudsSimulation();
-          }
-        };
-        if (state.pendingConfirm) {
-          document.getElementById('confirmYes').onclick = () => {
-            state.logs.unshift({ tag: 'WhatsApp', time: 'Just now', text: 'Replied to Rahul via RemoteInput' });
-            state.replyText = 'Sent your reply to Rahul.';
-            state.pendingConfirm = null;
-            render();
-          };
-          document.getElementById('confirmNo').onclick = () => { state.pendingConfirm = null; render(); };
+          `;
+          document.getElementById('heroOrb').onclick = triggerBudsSimulation;
+          document.querySelectorAll('.starter-chip').forEach(c => {
+            c.onclick = () => runQuery(c.dataset.q);
+          });
+        } else {
+          const lastJarvis = [...state.messages].reverse().find(m => m.role === 'jarvis' && m.status === 'done');
+          screen.innerHTML = `
+            <div class="space-y-3 pt-2">
+              ${state.messages.map(m => {
+                if (m.role === 'user') {
+                  return `
+                    <div class="flex justify-end enter-anim">
+                      <div class="max-w-[280px] px-3.5 py-2.5 rounded-[18px] bg-[#22252B] border border-white/[0.08] text-[15px] leading-[21px] text-[#F4F4F5]">
+                        ${m.text}
+                      </div>
+                    </div>
+                  `;
+                }
+                if (m.role === 'notif') {
+                  return `
+                    <div class="flex justify-center enter-anim">
+                      <div class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#17191D] border border-white/[0.08] text-xs text-[#A1A1AA]">
+                        <span class="text-[#93C5FD]">🔔</span>
+                        <span>${m.text}</span>
+                      </div>
+                    </div>
+                  `;
+                }
+                if (m.status === 'thinking') {
+                  return `
+                    <div class="flex items-center gap-2.5 py-1 enter-anim">
+                      <div class="w-[22px] h-[22px] rounded-full flex items-center justify-center text-[11px] text-[#0D0E10] font-bold shrink-0"
+                           style="background: linear-gradient(135deg, #38BDF8, #C084FC);">✦</div>
+                      <div class="inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-[#17191D] border border-[#93C5FD]/25">
+                        <div class="flex items-center gap-1">
+                          <span class="w-1.5 h-1.5 rounded-full bg-[#93C5FD] dot-1"></span>
+                          <span class="w-1.5 h-1.5 rounded-full bg-[#C4B5FD] dot-2"></span>
+                          <span class="w-1.5 h-1.5 rounded-full bg-[#2DD4BF] dot-3"></span>
+                        </div>
+                        <span class="text-[13px] font-medium text-[#93C5FD]">${m.stageLabel}</span>
+                      </div>
+                    </div>
+                  `;
+                }
+                const isLatest = lastJarvis && lastJarvis.id === m.id;
+                return `
+                  <div class="space-y-2 py-1 enter-anim">
+                    <div class="flex items-start gap-2.5">
+                      <div class="mt-1 w-[22px] h-[22px] rounded-full flex items-center justify-center text-[11px] text-[#0D0E10] font-bold shrink-0"
+                           style="background: linear-gradient(135deg, #38BDF8, #C084FC);">✦</div>
+                      <div class="text-[15px] leading-[22px] text-[#F4F4F5]">${m.text}</div>
+                    </div>
+                    ${isLatest ? `
+                      <div class="pl-8 flex gap-2">
+                        <button class="followup-chip px-3 py-1.5 rounded-[14px] bg-[#17191D] border border-white/[0.10] text-xs text-[#D4D4D8]" data-q="Tell me more about that">Tell me more</button>
+                        <button class="followup-chip px-3 py-1.5 rounded-[14px] bg-[#17191D] border border-white/[0.10] text-xs text-[#D4D4D8]" data-q="Summarize that in one sentence">Summarize</button>
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `;
+          document.querySelectorAll('.followup-chip').forEach(c => {
+            c.onclick = () => runQuery(c.dataset.q);
+          });
         }
       }
 
       if (state.tab === 'rules') {
         screen.innerHTML = `
-          <div class="enter-anim space-y-5 pt-4">
-            <div class="space-y-2">
-              <div class="text-xs font-medium text-[#71717A] uppercase tracking-wider">Samsung Modes &amp; Routines</div>
-              <div class="p-4 rounded-2xl bg-[#17191D] flex items-center justify-between gap-3">
-                <div class="space-y-0.5">
-                  <div class="text-sm font-medium text-[#F4F4F5]">System Habits</div>
-                  <div class="text-xs text-[#A1A1AA]">DND, Battery &amp; Wi-Fi delegated to One UI</div>
-                </div>
-                <button id="openSamsungBtn" class="px-3.5 py-2 rounded-full bg-[#22252B] text-xs font-medium text-[#F4F4F5] shrink-0">Open</button>
+          <div class="enter-anim space-y-4 pt-2">
+            <div class="p-4 rounded-[20px] bg-[#17191D] border border-white/[0.10] space-y-2">
+              <div class="flex justify-between text-[11px]">
+                <span class="font-semibold text-[#34D399]">SAMSUNG NATIVE</span>
+                <span class="text-[#A1A1AA]">One UI Detected</span>
               </div>
+              <div class="text-sm font-medium text-[#F4F4F5]">Delegate System Habits to Samsung Modes &amp; Routines</div>
+              <div class="text-xs text-[#A1A1AA]">DND during meetings, Battery Saver, Wi-Fi &amp; Display rules run natively in One UI.</div>
             </div>
-
+            <div class="text-sm font-semibold text-white">Jarvis AI Rules (${state.rules.length})</div>
             <div class="space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-[#71717A] uppercase tracking-wider">Auto-Reply Rules</span>
-                <button id="addRuleBtn" class="text-xs font-medium text-[#93C5FD]">+ New</button>
-              </div>
-              <div class="rounded-2xl bg-[#17191D] divide-y divide-white/[0.06]">
-                ${state.rules.map(r => `
-                  <div class="p-4 space-y-1">
-                    <div class="flex justify-between text-xs">
-                      <span class="font-medium text-[#F4F4F5]">${r.app} · ${r.sender}</span>
-                      <span class="${r.autoSend ? 'text-[#34D399]' : 'text-[#A1A1AA]'}">${r.autoSend ? 'Automatic' : 'Ask first'}</span>
-                    </div>
-                    <div class="text-xs text-[#A1A1AA]">“${r.reply}”</div>
+              ${state.rules.map(r => `
+                <div class="p-3.5 rounded-2xl bg-[#111827] border border-[#1F2937] space-y-1">
+                  <div class="flex justify-between text-xs">
+                    <span class="font-medium text-white">${r.app} (${r.sender})</span>
+                    <span class="${r.autoSend ? 'text-[#4ADE80]' : 'text-[#FBBF24]'}">${r.autoSend ? 'Auto-send' : 'Ask Buds 3'}</span>
                   </div>
-                `).join('')}
-              </div>
-            </div>
-          </div>
-        `;
-        document.getElementById('openSamsungBtn').onclick = () => {
-          state.logs.unshift({ tag: 'Samsung', time: 'Just now', text: 'Opened Modes & Routines' });
-          state.tab = 'logs'; state.tabIdx = 2; render();
-        };
-        document.getElementById('addRuleBtn').onclick = () => {
-          state.rules.unshift({ app: 'Teams', sender: 'Anyone', reply: 'Stepped away, back in 5 mins.', autoSend: true });
-          render();
-        };
-      }
-
-      if (state.tab === 'logs') {
-        screen.innerHTML = `
-          <div class="enter-anim space-y-3 pt-4">
-            <div class="text-xs font-medium text-[#71717A] uppercase tracking-wider">Recent Activity</div>
-            <div class="rounded-2xl bg-[#17191D] divide-y divide-white/[0.06]">
-              ${state.logs.map(l => `
-                <div class="p-4 space-y-1">
-                  <div class="flex justify-between text-xs text-[#71717A]">
-                    <span class="text-[#93C5FD] font-medium">${l.tag}</span>
-                    <span class="tabular-nums">${l.time}</span>
-                  </div>
-                  <div class="text-[13px] text-[#F4F4F5] leading-relaxed">${l.text}</div>
+                  <div class="text-xs text-[#94A3B8]">“${r.reply}”</div>
                 </div>
               `).join('')}
             </div>
@@ -372,37 +417,58 @@
         `;
       }
 
-      if (state.tab === 'perms') {
-        const items = [
-          { key: 'notif', title: 'Notifications & Replies', desc: 'Read & reply inline via RemoteInput' },
-          { key: 'access', title: 'Hands-Free Control', desc: 'Join meetings & navigate apps' },
-          { key: 'usage', title: 'Usage Patterns', desc: 'Learn daily app & time routines' },
-          { key: 'assistant', title: 'Default Assistant', desc: 'Buds 3 pinch-and-hold trigger' }
-        ];
+      if (state.tab === 'logs') {
         screen.innerHTML = `
-          <div class="enter-anim space-y-3 pt-4">
-            <div class="text-xs font-medium text-[#71717A] uppercase tracking-wider">Device Access</div>
-            <div class="rounded-2xl bg-[#17191D] divide-y divide-white/[0.06]">
-              ${items.map(it => {
-                const on = state.perms[it.key];
-                return `
-                  <div class="p-4 flex items-center justify-between gap-3">
-                    <div>
-                      <div class="text-sm font-medium text-[#F4F4F5]">${it.title}</div>
-                      <div class="text-xs text-[#A1A1AA]">${it.desc}</div>
-                    </div>
-                    <button data-perm="${it.key}" class="perm-toggle w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${on ? 'bg-[#34D399]' : 'bg-[#2A2E36]'}">
-                      <div class="w-5 h-5 rounded-full bg-white transition-transform ${on ? 'translate-x-5' : 'translate-x-0'}"></div>
-                    </button>
-                  </div>
-                `;
-              }).join('')}
+          <div class="enter-anim space-y-3 pt-2">
+            ${state.logs.map(l => `
+              <div class="p-3.5 rounded-2xl bg-[#111827] border border-[#1F2937] space-y-1">
+                <div class="flex justify-between text-[11px]">
+                  <span class="font-semibold text-[#38BDF8]">${l.tag}</span>
+                  <span class="text-[#71717A] tabular-nums">${l.time}</span>
+                </div>
+                <div class="text-[13px] text-[#E2E8F0]">${l.text}</div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      }
+
+      if (state.tab === 'perms') {
+        screen.innerHTML = `
+          <div class="enter-anim space-y-3 pt-2">
+            <!-- App Updates Card -->
+            <div class="p-4 rounded-[20px] bg-[#17191D] border border-white/[0.10] space-y-2.5">
+              <div class="flex justify-between items-center">
+                <span class="text-sm font-semibold text-white">App Updates</span>
+                <span class="text-[11px] text-[#A1A1AA]">v1.0.0</span>
+              </div>
+              ${state.updateDownloaded ? `
+                <div class="text-xs text-[#34D399]">Opening GitHub APK download in browser…</div>
+              ` : state.updateAvailable ? `
+                <div class="text-xs text-[#93C5FD] font-medium">New APK available: v1.1.0 (build 2)</div>
+                <button id="downloadApkBtn" class="px-4 py-2 rounded-full bg-[#93C5FD] text-[#0D0E10] text-xs font-semibold">Download Update in Browser</button>
+              ` : `
+                <div class="text-xs text-[#34D399]">You are on the latest build.</div>
+              `}
+            </div>
+
+            <!-- Local AI Model Card -->
+            <div class="p-4 rounded-[20px] bg-[#17191D] border border-white/[0.10] space-y-2">
+              <div class="text-sm font-semibold text-white">Local AI Model (Offline LLM)</div>
+              <div class="text-xs text-[#34D399]">Ready: gemma-3n-E2B-it-int4.task (1,420 MB)</div>
+            </div>
+
+            <!-- One UI 9 Permissions -->
+            <div class="p-4 rounded-[20px] bg-[#111827] border border-[#1F2937] space-y-2">
+              <div class="text-sm font-semibold text-white">One UI 9 Permissions</div>
+              <div class="text-xs text-[#4ADE80]">Notification Auto-Reply · Active</div>
+              <div class="text-xs text-[#4ADE80]">Hands-Free Accessibility · Active</div>
+              <div class="text-xs text-[#4ADE80]">App Usage Habits · Active</div>
             </div>
           </div>
         `;
-        document.querySelectorAll('.perm-toggle').forEach(b => {
-          b.onclick = () => { state.perms[b.dataset.perm] = !state.perms[b.dataset.perm]; render(); };
-        });
+        const dlBtn = document.getElementById('downloadApkBtn');
+        if (dlBtn) dlBtn.onclick = () => { state.updateDownloaded = true; render(); };
       }
     }
 
@@ -410,9 +476,14 @@
       state.tab = 'hud'; state.tabIdx = 0;
       state.orbMode = 'listening';
       updateChrome(); render();
-      setTimeout(() => { if (state.orbMode === 'listening') runQuery('suggest habit'); }, 2000);
+      setTimeout(() => { if (state.orbMode === 'listening') runQuery('Suggest an app for now'); }, 1400);
     }
 
+    newChatBtn.onclick = () => {
+      state.messages = [];
+      state.orbMode = 'idle';
+      render();
+    };
     document.querySelectorAll('.nav-btn').forEach(btn => {
       btn.onclick = () => { state.tab = btn.dataset.tab; state.tabIdx = Number(btn.dataset.idx); render(); };
     });
@@ -420,7 +491,6 @@
     document.getElementById('dockSendBtn').onclick = () => {
       const inp = document.getElementById('dockInput');
       const val = inp.value; inp.value = '';
-      state.tab = 'hud'; state.tabIdx = 0;
       runQuery(val);
     };
     document.getElementById('dockInput').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('dockSendBtn').click(); });
@@ -428,14 +498,25 @@
     document.getElementById('simBudsBtn').onclick = triggerBudsSimulation;
     document.getElementById('simMsgBtn').onclick = () => {
       state.tab = 'hud'; state.tabIdx = 0;
-      state.pendingConfirm = { sender: 'Rahul', prompt: '“Are you joining?” — Reply “In a meeting right now, will call back shortly.”?' };
+      state.messages.push({ id: Date.now(), role: 'notif', text: 'From Mom: "Where are you?"' });
       state.orbMode = 'listening';
-      updateChrome(); render();
-      setTimeout(() => { if (state.orbMode === 'listening') { state.orbMode = 'idle'; updateChrome(); render(); } }, 2200);
+      render();
+      setTimeout(() => {
+        state.messages.push({ id: Date.now() + 1, role: 'notif', text: 'Replied to Mom: "On my way home"' });
+        state.orbMode = 'idle';
+        render();
+        screen.scrollTop = screen.scrollHeight;
+      }, 1400);
+    };
+    document.getElementById('simResetBtn').onclick = () => {
+      state.tab = 'hud'; state.tabIdx = 0;
+      state.messages = [];
+      state.orbMode = 'idle';
+      render();
     };
     document.getElementById('reducedMotionToggle').onchange = e => phoneFrame.classList.toggle('reduced-motion', e.target.checked);
 
-    updateChrome(); render();
+    render();
   </script>
 </body>
 </html>

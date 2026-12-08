@@ -24,7 +24,7 @@
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- Optional Internet (Only invoked when live web search is required) -->
+    <!-- Optional Internet (Only invoked when live web search or update check is required) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
