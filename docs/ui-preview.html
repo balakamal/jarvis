@@ -4,11 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FRIDAY — Personal AI Agent</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
   <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
   <style>
     :root {
-      --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Inter", system-ui, sans-serif;
-      --font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Inter", system-ui, sans-serif;
+      --font-display: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-text: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
       --bg-base: #0B0C0E;
       --bg-surface: #13151A;
       --bg-elevated: #1B1E25;
@@ -117,6 +120,18 @@
       <button id="simOverlayBtn" class="cursor-pointer px-3.5 min-h-[34px] rounded-full text-xs font-medium surface-card text-[var(--accent)] hover:bg-[var(--bg-elevated)] transition-colors">
         Overlay
       </button>
+      <label class="flex items-center gap-1.5 text-xs text-[var(--text-secondary)] pl-1 cursor-pointer select-none">
+        <span>Font</span>
+        <select id="fontSelect" class="cursor-pointer bg-[var(--bg-surface)] border border-[var(--hairline)] text-[var(--text-primary)] text-xs rounded-full px-2.5 py-1 focus:outline-none focus:border-[var(--accent)]">
+          <option value="dm" selected>DM Sans (Default)</option>
+          <option value="jakarta">Plus Jakarta Sans</option>
+          <option value="inter">Inter</option>
+          <option value="outfit">Outfit</option>
+          <option value="space">Space Grotesk</option>
+          <option value="system">System</option>
+        </select>
+        <input id="customFontInput" type="text" placeholder="Any Google Font…" class="w-28 bg-[var(--bg-surface)] border border-[var(--hairline)] text-[var(--text-primary)] text-xs rounded-full px-2.5 py-1 focus:outline-none focus:border-[var(--accent)]" />
+      </label>
       <label class="flex items-center gap-1.5 text-xs text-[var(--text-secondary)] pl-1 cursor-pointer select-none">
         <input id="reducedMotionToggle" type="checkbox" class="accent-[var(--accent)] cursor-pointer" />
         Reduced Motion
@@ -845,6 +860,48 @@
     };
     document.getElementById('simResetBtn').onclick = () => { state.tab = 'hud'; state.tabIdx = 0; state.messages = []; state.orbMode = 'idle'; render(); };
     document.getElementById('reducedMotionToggle').onchange = e => phoneFrame.classList.toggle('reduced-motion', e.target.checked);
+    document.getElementById('fontSelect').onchange = e => {
+      const map = {
+        system: {
+          display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Inter", system-ui, sans-serif',
+          text: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Inter", system-ui, sans-serif'
+        },
+        jakarta: {
+          display: '"Plus Jakarta Sans", sans-serif',
+          text: '"Plus Jakarta Sans", sans-serif'
+        },
+        inter: {
+          display: '"Inter", sans-serif',
+          text: '"Inter", sans-serif'
+        },
+        outfit: {
+          display: '"Outfit", sans-serif',
+          text: '"Inter", sans-serif'
+        },
+        space: {
+          display: '"Space Grotesk", sans-serif',
+          text: '"Inter", sans-serif'
+        },
+        dm: {
+          display: '"DM Sans", sans-serif',
+          text: '"DM Sans", sans-serif'
+        }
+      };
+      const chosen = map[e.target.value] || map.dm;
+      document.documentElement.style.setProperty('--font-display', chosen.display);
+      document.documentElement.style.setProperty('--font-text', chosen.text);
+    };
+    document.getElementById('customFontInput').addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      const name = e.target.value.trim();
+      if (!name) return;
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(name)}:wght@400;500;600;700&display=swap`;
+      document.head.appendChild(link);
+      document.documentElement.style.setProperty('--font-display', `"${name}", sans-serif`);
+      document.documentElement.style.setProperty('--font-text', `"${name}", sans-serif`);
+    });
 
     const overlaySheet = document.getElementById('overlaySheet');
     const overlayStatus = document.getElementById('overlayStatus');

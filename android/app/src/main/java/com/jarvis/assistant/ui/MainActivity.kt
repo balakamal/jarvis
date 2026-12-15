@@ -134,7 +134,12 @@ class MainActivity : ComponentActivity() {
         JarvisCoreService.start(this)
 
         setContent {
-            JarvisTheme {
+            val fontManager = remember { AppFontManager.getInstance(this) }
+            val activeFontFamily by fontManager.fontFamily.collectAsState()
+            LaunchedEffect(Unit) {
+                fontManager.ensureActiveFontLoaded()
+            }
+            JarvisTheme(fontFamily = activeFontFamily) {
                 JarvisHudScreen()
             }
         }
@@ -142,7 +147,10 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun JarvisTheme(content: @Composable () -> Unit) {
+fun JarvisTheme(
+    fontFamily: FontFamily = FontFamily.SansSerif,
+    content: @Composable () -> Unit
+) {
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Color(0xFF7AA2F7),
@@ -157,26 +165,48 @@ fun JarvisTheme(content: @Composable () -> Unit) {
         ),
         typography = Typography(
             headlineMedium = TextStyle(
-                fontFamily = FontFamily.SansSerif,
+                fontFamily = fontFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = 22.sp,
                 letterSpacing = (-0.5).sp
             ),
             titleLarge = TextStyle(
-                fontFamily = FontFamily.SansSerif,
+                fontFamily = fontFamily,
                 fontWeight = FontWeight.Normal,
                 fontSize = 20.sp,
                 lineHeight = 28.sp,
                 letterSpacing = (-0.3).sp
             ),
+            titleMedium = TextStyle(
+                fontFamily = fontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            ),
+            bodyLarge = TextStyle(
+                fontFamily = fontFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 16.sp,
+                lineHeight = 24.sp
+            ),
             bodyMedium = TextStyle(
-                fontFamily = FontFamily.SansSerif,
+                fontFamily = fontFamily,
                 fontWeight = FontWeight.Normal,
                 fontSize = 14.sp,
                 lineHeight = 20.sp
             ),
+            bodySmall = TextStyle(
+                fontFamily = fontFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                lineHeight = 16.sp
+            ),
+            labelLarge = TextStyle(
+                fontFamily = fontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp
+            ),
             labelSmall = TextStyle(
-                fontFamily = FontFamily.SansSerif,
+                fontFamily = fontFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = 11.sp,
                 letterSpacing = 0.4.sp
@@ -1394,6 +1424,104 @@ fun JarvisHudScreen() {
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text("Save Gemini Key")
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            val fontManager = remember { AppFontManager.getInstance(context) }
+                            val activeFontName by fontManager.activeFontName.collectAsState()
+                            var customFontInput by remember { mutableStateOf(activeFontName) }
+                            var fontStatusMsg by remember { mutableStateOf<String?>(null) }
+                            val fontPickerLauncher = rememberLauncherForActivityResult(
+                                ActivityResultContracts.OpenDocument()
+                            ) { uri ->
+                                if (uri != null) {
+                                    scope.launch {
+                                        val ok = fontManager.importFontFromUri(uri)
+                                        fontStatusMsg = if (ok) "Loaded custom font file" else "Could not load font file"
+                                    }
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color(0xFF13151A),
+                                border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.07f))
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Typography", fontWeight = FontWeight.SemiBold, color = Color(0xFFF5F4F0))
+                                        Text(activeFontName, fontSize = 12.sp, color = Color(0xFF7AA2F7))
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                                    ) {
+                                        listOf("DM Sans", "Plus Jakarta Sans", "Inter", "Outfit", "Space Grotesk", "System").forEach { preset ->
+                                            val active = activeFontName.equals(preset, ignoreCase = true)
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (active) Color(0xFF1B1E25) else Color(0xFF0B0C0E),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (active) Color(0xFF7AA2F7) else Color(0xFFF5F4F0).copy(alpha = 0.07f)
+                                                ),
+                                                modifier = Modifier.clickable {
+                                                    customFontInput = preset
+                                                    scope.launch {
+                                                        val ok = fontManager.loadGoogleFont(preset)
+                                                        fontStatusMsg = if (ok) "Applied $preset" else "Download failed (offline?)"
+                                                    }
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = preset,
+                                                    color = if (active) Color(0xFF7AA2F7) else Color(0xFFA6A6AD),
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        OutlinedTextField(
+                                            value = customFontInput,
+                                            onValueChange = { customFontInput = it },
+                                            label = { Text("Any Google Font name", fontSize = 12.sp) },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    val ok = fontManager.loadGoogleFont(customFontInput)
+                                                    fontStatusMsg = if (ok) "Applied ${customFontInput.trim()}" else "Font not found or offline"
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = Color(0xFF7AA2F7),
+                                                contentColor = Color(0xFF080B12)
+                                            )
+                                        ) {
+                                            Text("Load", fontSize = 12.sp)
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream")) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Import .ttf / .otf Font File", fontSize = 12.sp)
+                                    }
+                                    fontStatusMsg?.let { msg ->
+                                        Text(msg, fontSize = 11.sp, color = Color(0xFFA6A6AD))
                                     }
                                 }
                             }
