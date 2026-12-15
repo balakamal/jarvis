@@ -42,6 +42,11 @@ class JarvisBrain private constructor(private val context: Context) {
     companion object {
         private const val PREFS_NAME = "jarvis_brain_prefs"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val KEY_USER_NAME = "user_name"
+        private const val KEY_PERSONA_MODE = "persona_mode"
+        private const val KEY_ARCHETYPE = "persona_archetype"
+        private const val KEY_CUSTOM_INSTRUCTIONS = "custom_instructions"
+        private const val KEY_VIP_CONTACTS = "vip_contacts"
         private const val MAX_REACT_STEPS = 4
 
         @Volatile
@@ -58,6 +63,31 @@ class JarvisBrain private constructor(private val context: Context) {
 
     fun saveGeminiApiKey(key: String) {
         prefs.edit().putString(KEY_GEMINI_API_KEY, key.trim()).apply()
+    }
+
+    fun getUserName(): String = prefs.getString(KEY_USER_NAME, "Boss").orEmpty().ifBlank { "Boss" }
+    fun setUserName(name: String) = prefs.edit().putString(KEY_USER_NAME, name.trim().ifBlank { "Boss" }).apply()
+
+    fun getPersonaMode(): String = prefs.getString(KEY_PERSONA_MODE, "Work").orEmpty().ifBlank { "Work" }
+    fun setPersonaMode(mode: String) = prefs.edit().putString(KEY_PERSONA_MODE, mode).apply()
+
+    fun getArchetype(): String = prefs.getString(KEY_ARCHETYPE, "FRIDAY").orEmpty().ifBlank { "FRIDAY" }
+    fun setArchetype(arch: String) = prefs.edit().putString(KEY_ARCHETYPE, arch).apply()
+
+    fun getCustomInstructions(): String = prefs.getString(
+        KEY_CUSTOM_INSTRUCTIONS,
+        "Sharp, composed, slightly witty like Marvel FRIDAY. Keep voice replies under 2 sentences."
+    ).orEmpty()
+
+    fun setCustomInstructions(text: String) = prefs.edit().putString(KEY_CUSTOM_INSTRUCTIONS, text.trim()).apply()
+
+    fun getVipContacts(): List<String> {
+        val raw = prefs.getString(KEY_VIP_CONTACTS, "Mom,Rahul,Sarah").orEmpty()
+        return raw.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    fun setVipContacts(list: List<String>) {
+        prefs.edit().putString(KEY_VIP_CONTACTS, list.joinToString(",")).apply()
     }
 
     suspend fun evaluateIncomingMessage(
@@ -285,8 +315,26 @@ class JarvisBrain private constructor(private val context: Context) {
             ?: "Done."
     }
 
-    private fun buildAgentSystemPrompt(): String = """
-You are Jarvis, an on-device Android action agent on a Samsung Galaxy S24 Ultra.
+    private fun buildAgentSystemPrompt(): String {
+        val hotwordPrefs = context.getSharedPreferences("jarvis_hotword", Context.MODE_PRIVATE)
+        val wakeRaw = hotwordPrefs.getString("wake_word", "friday").orEmpty().ifBlank { "friday" }
+        val assistantName = wakeRaw.replace(Regex("^hey\\s+"), "").trim()
+            .split(" ").filter { it.isNotBlank() }
+            .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+            .ifBlank { "Friday" }
+        val archetype = getArchetype()
+        val mode = getPersonaMode()
+        val userName = getUserName()
+        val custom = getCustomInstructions()
+        val personaDirective = when (archetype) {
+            "FRIDAY" -> "Adopt a sharp, warm, composed, subtly witty executive co-pilot tone like Marvel's F.R.I.D.A.Y. Address the user as $userName."
+            "JARVIS" -> "Adopt a refined, calm, loyal British-butler tone like Marvel's J.A.R.V.I.S. Address the user as Sir or $userName."
+            else -> "Adopt an ultra-brief, direct executive tone for $userName."
+        }
+        return """
+You are $assistantName, an on-device Android action agent on a Samsung Galaxy S24 Ultra.
+Active mode: $mode. $personaDirective
+${if (custom.isNotBlank()) "User instructions: $custom" else ""}
 You don't just chat — you use tools to read context and get things done for the user.
 Available tools:
 ${tools.toolPromptBlock()}
@@ -298,6 +346,7 @@ Rules:
   {"final": "<concise spoken response>"}
 - Keep final responses concise and natural for voice output.
 """.trimIndent()
+    }
 
     private suspend fun generateWithAvailableModel(
         prompt: String,

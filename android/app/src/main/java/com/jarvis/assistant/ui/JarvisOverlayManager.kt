@@ -363,6 +363,15 @@ private fun JarvisOverlaySheet(
 ) {
     var showKeyboard by remember { mutableStateOf(false) }
     var draftText by remember { mutableStateOf("") }
+    val overlayContext = androidx.compose.ui.platform.LocalContext.current
+    val assistantName = remember {
+        val wakeRaw = overlayContext.getSharedPreferences("jarvis_hotword", Context.MODE_PRIVATE)
+            .getString("wake_word", "friday").orEmpty().ifBlank { "friday" }
+        wakeRaw.replace(Regex("^hey\\s+"), "").trim()
+            .split(" ").filter { it.isNotBlank() }
+            .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+            .ifBlank { "Friday" }
+    }
 
     val transition = rememberInfiniteTransition(label = "orb")
     val pulse by transition.animateFloat(
@@ -376,11 +385,11 @@ private fun JarvisOverlaySheet(
     )
     val orbColor by animateColorAsState(
         targetValue = when (state.phase) {
-            OverlayPhase.LISTENING -> Color(0xFF93C5FD)
-            OverlayPhase.THINKING -> Color(0xFFC4B5FD)
+            OverlayPhase.LISTENING -> Color(0xFF7AA2F7)
+            OverlayPhase.THINKING -> Color(0xFF818CF8)
             OverlayPhase.AWAITING_CONFIRM -> Color(0xFFFBBF24)
-            OverlayPhase.SPEAKING -> Color(0xFF34D399)
-            OverlayPhase.DONE -> Color(0xFF93C5FD)
+            OverlayPhase.SPEAKING -> Color(0xFF4ADE80)
+            OverlayPhase.DONE -> Color(0xFF7AA2F7)
             OverlayPhase.ERROR -> Color(0xFFF87171)
         },
         label = "orbColor"
@@ -393,9 +402,9 @@ private fun JarvisOverlaySheet(
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = Color(0xF2121418),
-            border = BorderStroke(1.dp, Color(0xFF2A2E37)),
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xF513151A),
+            border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.10f)),
             shadowElevation = 16.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -424,8 +433,8 @@ private fun JarvisOverlaySheet(
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Jarvis",
-                            color = Color(0xFFF4F4F5),
+                            text = assistantName,
+                            color = Color(0xFFF5F4F0),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
                         )

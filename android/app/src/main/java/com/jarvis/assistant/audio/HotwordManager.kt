@@ -145,6 +145,14 @@ class HotwordManager(
         return sanitizeWakeWord(saved)
     }
 
+    /** Derives a capitalized display name from the current wake phrase (e.g. "hey friday" -> "Friday"). */
+    fun getAssistantDisplayName(): String {
+        val stripped = getWakeWord().replace(Regex("^hey\\s+"), "").trim().ifBlank { DEFAULT_WAKE_WORD }
+        return stripped.split(" ")
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+    }
+
     fun setWakeWord(phrase: String) {
         val clean = sanitizeWakeWord(phrase)
         prefs.edit().putString(KEY_WAKE_WORD, clean).apply()
@@ -327,6 +335,8 @@ class HotwordManager(
                 val ringBuffer = ShortArray(RING_BUFFER_SAMPLES)
                 var ringWriteIdx = 0
                 var speechHangoverFrames = 0
+                var silentFramesSinceSpeech = 0
+                var recognizerHasAudio = false
 
                 while (isActive) {
                     if (pausedForCommand || (getMode() == HotwordMode.SCREEN_ON_ONLY && powerManager?.isInteractive == false)) {
@@ -361,12 +371,21 @@ class HotwordManager(
                             ringWriteIdx = (ringWriteIdx + 1) % RING_BUFFER_SAMPLES
                         }
 
-                        val rms = computeRms(buffer, read)
-                        if (rms >= VAD_RMS_THRESHOLD) {
+                        if (exceedsEnergyThreshold(buffer, read)) {
                             speechHangoverFrames = 5
+                            silentFramesSinceSpeech = 0
+                            recognizerHasAudio = true
                         } else if (speechHangoverFrames > 0) {
                             speechHangoverFrames--
                         } else {
+                            if (recognizerHasAudio) {
+                                silentFramesSinceSpeech++
+                                if (silentFramesSinceSpeech >= 10) {
+                                    recognizer.reset()
+                                    recognizerHasAudio = false
+                                    silentFramesSinceSpeech = 0
+                                }
+                            }
                             continue
                         }
 
@@ -521,13 +540,14 @@ class HotwordManager(
         }
     }
 
-    private fun computeRms(buf: ShortArray, len: Int): Double {
-        var sum = 0.0
+    private fun exceedsEnergyThreshold(buf: ShortArray, len: Int): Boolean {
+        if (len <= 0) return false
+        var sumSq = 0L
         for (i in 0 until len) {
-            val s = buf[i].toDouble()
-            sum += s * s
+            val s = buf[i].toLong()
+            sumSq += s * s
         }
-        return sqrt(sum / len.coerceAtLeast(1))
+        return sumSq >= (VAD_RMS_THRESHOLD_SQ * len)
     }
 
     private fun extractOrderedClip(ring: ShortArray, writeIdx: Int): ShortArray {
@@ -576,10 +596,10 @@ class HotwordManager(
         private const val KEY_ENABLED = "hotword_enabled"
         private const val KEY_MODE = "hotword_mode"
         private const val KEY_WAKE_WORD = "wake_word"
-        private const val DEFAULT_WAKE_WORD = "jarvis"
+        private const val DEFAULT_WAKE_WORD = "friday"
         private const val SAMPLE_RATE = 16000
         private const val RING_BUFFER_SAMPLES = 24000
-        private const val VAD_RMS_THRESHOLD = 550.0
+        private const val VAD_RMS_THRESHOLD_SQ = 302_500L // 550^2 integer threshold
         private const val MIN_WAKE_CONFIDENCE = 0.78
         private const val TRIGGER_COOLDOWN_MS = 2500L
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"

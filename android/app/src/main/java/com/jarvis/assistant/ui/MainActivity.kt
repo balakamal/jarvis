@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -51,12 +52,17 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
@@ -139,15 +145,15 @@ class MainActivity : ComponentActivity() {
 fun JarvisTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Color(0xFF93C5FD),
-            secondary = Color(0xFFC4B5FD),
-            background = Color(0xFF0D0E10),
-            surface = Color(0xFF17191D),
-            surfaceVariant = Color(0xFF22252B),
-            onPrimary = Color(0xFF0D0E10),
-            onBackground = Color(0xFFF4F4F5),
-            onSurface = Color(0xFFF4F4F5),
-            onSurfaceVariant = Color(0xFFA1A1AA)
+            primary = Color(0xFF7AA2F7),
+            secondary = Color(0xFF818CF8),
+            background = Color(0xFF0B0C0E),
+            surface = Color(0xFF13151A),
+            surfaceVariant = Color(0xFF1B1E25),
+            onPrimary = Color(0xFF080B12),
+            onBackground = Color(0xFFF5F4F0),
+            onSurface = Color(0xFFF5F4F0),
+            onSurfaceVariant = Color(0xFFA6A6AD)
         ),
         typography = Typography(
             headlineMedium = TextStyle(
@@ -209,6 +215,20 @@ fun JarvisHudScreen() {
 
     var selectedTab by remember { mutableStateOf(JarvisTab.HOME) }
     var promptText by remember { mutableStateOf("") }
+    var savedWakeWord by remember { mutableStateOf(JarvisCoreService.getWakeWord(context)) }
+    val assistantName = remember(savedWakeWord) {
+        val stripped = savedWakeWord.replace(Regex("^hey\\s+"), "").trim().ifBlank { "friday" }
+        stripped.split(" ").filter { it.isNotBlank() }.joinToString(" ") { w ->
+            w.replaceFirstChar { it.uppercase() }
+        }
+    }
+    var showProfileSheet by remember { mutableStateOf(false) }
+    var personaMode by remember { mutableStateOf(brain.getPersonaMode()) }
+    var archetype by remember { mutableStateOf(brain.getArchetype()) }
+    var userName by remember { mutableStateOf(brain.getUserName()) }
+    var customInstructions by remember { mutableStateOf(brain.getCustomInstructions()) }
+    val vipContacts = remember { brain.getVipContacts() }
+    var briefingPlaying by remember { mutableStateOf(false) }
     val messages by ConversationStore.messages.collectAsState()
     val isListening by audio.isListening.collectAsState()
     val isSpeaking by audio.isSpeaking.collectAsState()
@@ -227,6 +247,12 @@ fun JarvisHudScreen() {
     var isAccessEnabled by remember { mutableStateOf(JarvisAccessibilityService.isEnabled(context)) }
     var isUsageEnabled by remember { mutableStateOf(hasUsageStatsPermission(context)) }
     var isOverlayEnabled by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var isBatteryUnrestricted by remember {
+        mutableStateOf(
+            (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                ?.isIgnoringBatteryOptimizations(context.packageName) == true
+        )
+    }
     var restrictedGuideTarget by remember { mutableStateOf<RestrictedPermissionType?>(null) }
     val budsConnected by audio.earphoneConnected.collectAsState()
     val budsName = remember(budsConnected) { audio.getConnectedEarphoneName() ?: "Buds 3" }
@@ -248,6 +274,8 @@ fun JarvisHudScreen() {
                 isAccessEnabled = JarvisAccessibilityService.isEnabled(context)
                 isUsageEnabled = hasUsageStatsPermission(context)
                 isOverlayEnabled = Settings.canDrawOverlays(context)
+                isBatteryUnrestricted = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                    ?.isIgnoringBatteryOptimizations(context.packageName) == true
                 if ((restrictedGuideTarget == RestrictedPermissionType.ACCESSIBILITY && isAccessEnabled) ||
                     (restrictedGuideTarget == RestrictedPermissionType.NOTIFICATION_LISTENER && isNotifEnabled)
                 ) {
@@ -364,28 +392,22 @@ fun JarvisHudScreen() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0D0E10))
+            .background(Color(0xFF0B0C0E))
     ) {
-        // Siri / Gemini style ambient edge aura when active
-        if (auraAlpha > 0f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .border(
-                        width = 3.dp,
-                        brush = Brush.sweepGradient(
-                            listOf(
-                                Color(0xFF38BDF8).copy(alpha = auraAlpha),
-                                Color(0xFF818CF8).copy(alpha = auraAlpha),
-                                Color(0xFFC084FC).copy(alpha = auraAlpha),
-                                Color(0xFF2DD4BF).copy(alpha = auraAlpha),
-                                Color(0xFF38BDF8).copy(alpha = auraAlpha)
-                            )
-                        ),
-                        shape = RoundedCornerShape(0.dp)
+        // Subtle cool ambient top glow
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF7AA2F7).copy(alpha = if (auraAlpha > 0f) auraAlpha * 0.35f else 0.08f),
+                            Color.Transparent
+                        )
                     )
-            )
-        }
+                )
+        )
 
         Column(
             modifier = Modifier
@@ -393,23 +415,53 @@ fun JarvisHudScreen() {
                 .statusBarsPadding()
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
         ) {
-            // Minimal Header
+            // Standard Mobile Header: Leading Back + Brand + Mode Pill, Trailing Profile Avatar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (selectedTab == JarvisTab.HOME && messages.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                audio.stopSpeaking()
+                                ConversationStore.clearConversation()
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.ArrowBack,
+                                contentDescription = "Back to Brief",
+                                tint = Color(0xFFF5F4F0),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     Text(
-                        "Jarvis",
+                        assistantName,
                         style = MaterialTheme.typography.headlineMedium,
-                        color = Color(0xFFF4F4F5)
+                        color = Color(0xFFF5F4F0),
+                        fontWeight = FontWeight.SemiBold
                     )
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF13151A),
+                        border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.07f))
+                    ) {
+                        Text(
+                            text = personaMode,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF7AA2F7),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                     if (orbState != OrbState.IDLE) {
                         CompactStatusBadge(
                             orbState = orbState,
@@ -420,34 +472,8 @@ fun JarvisHudScreen() {
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (selectedTab == JarvisTab.HOME && messages.isNotEmpty()) {
-                        Surface(
-                            onClick = {
-                                audio.stopSpeaking()
-                                ConversationStore.clearConversation()
-                            },
-                            shape = CircleShape,
-                            color = Color(0xFF17191D),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Refresh,
-                                    contentDescription = "New chat",
-                                    tint = Color(0xFFA1A1AA),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text("New", fontSize = 12.sp, color = Color(0xFFA1A1AA))
-                            }
-                        }
-                    }
-
                     if (budsConnected) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -457,37 +483,41 @@ fun JarvisHudScreen() {
                                 modifier = Modifier
                                     .size(6.dp)
                                     .clip(CircleShape)
-                                    .background(if (orbState == OrbState.LISTENING) Color(0xFF34D399) else Color(0xFF93C5FD))
+                                    .background(if (orbState == OrbState.LISTENING) Color(0xFF4ADE80) else Color(0xFF7AA2F7))
                             )
                             Text(
                                 text = if (orbState == OrbState.LISTENING) "Listening" else budsName,
                                 fontSize = 12.sp,
-                                color = if (orbState == OrbState.LISTENING) Color(0xFF34D399) else Color(0xFFA1A1AA)
+                                color = if (orbState == OrbState.LISTENING) Color(0xFF4ADE80) else Color(0xFFA6A6AD)
                             )
                         }
                     }
 
-                    Surface(
-                        onClick = { selectedTab = JarvisTab.SYSTEM },
-                        shape = CircleShape,
-                        color = Color(0xFF17191D),
-                        modifier = Modifier.size(34.dp)
+                    // Profile Avatar (replaces duplicate Settings button)
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1B1E25))
+                            .border(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.14f), CircleShape)
+                            .clickable { showProfileSheet = true },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            val hasUpdate = updateState is AppUpdateState.UpdateAvailable
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            hasUpdate -> Color(0xFF93C5FD)
-                                            readyCount == 3 -> Color(0xFF34D399)
-                                            else -> Color(0xFFFBBF24)
-                                        }
-                                    )
-                            )
-                        }
+                        Text(
+                            text = userName.take(1).uppercase(),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF7AA2F7)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(2.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF4ADE80))
+                                .border(1.5.dp, Color(0xFF0B0C0E), CircleShape)
+                        )
                     }
                 }
             }
@@ -506,37 +536,151 @@ fun JarvisHudScreen() {
                     JarvisTab.HOME -> {
                         if (messages.isEmpty()) {
                             item {
-                                Spacer(modifier = Modifier.height(20.dp))
-                                SiriGeminiOrb(
-                                    orbState = orbState,
-                                    onClick = { triggerVoiceWindow() }
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Text(
-                                    text = "Ready when you are.",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = Color(0xFFF4F4F5),
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "Pinch Buds 3, tap the orb, or ask anything below.",
-                                    fontSize = 13.sp,
-                                    color = Color(0xFFA1A1AA),
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Spacer(modifier = Modifier.height(20.dp))
-                                Row(
+                                val greetingText = when (archetype) {
+                                    "FRIDAY" -> "Morning, $userName."
+                                    "JARVIS" -> "Good morning, Sir."
+                                    else -> "Ready, $userName."
+                                }
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        .padding(top = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(18.dp)
                                 ) {
-                                    SuggestionChip("What time is it?") { submitQuery("What time is it?") }
-                                    SuggestionChip("Suggest an app for now") { submitQuery("Suggest an app for now") }
-                                    SuggestionChip("Search latest AI news") { submitQuery("Search latest AI news") }
+                                    Text(
+                                        text = greetingText,
+                                        fontSize = 26.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-0.5).sp,
+                                        color = Color(0xFFF5F4F0),
+                                        textAlign = TextAlign.Center
+                                    )
+
+                                    SignatureVoiceWaveCore(
+                                        orbState = orbState,
+                                        isBriefingPlaying = briefingPlaying,
+                                        onClick = { triggerVoiceWindow() }
+                                    )
+
+                                    Text(
+                                        text = when {
+                                            orbState == OrbState.LISTENING -> "Listening…"
+                                            briefingPlaying -> "Playing brief…"
+                                            else -> "Tap or pinch $budsName"
+                                        },
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF86868E)
+                                    )
+
+                                    Spacer(modifier = Modifier.height(6.dp))
+
+                                    // 1-Line Morning Brief Card
+                                    Surface(
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = Color(0xFF13151A),
+                                        border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.07f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { submitQuery("Give me my morning briefing of calendar and unread messages") }
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Morning Brief", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF5F4F0))
+                                                Text(
+                                                    if (briefingPlaying) "Speaking via $budsName…" else "Calendar & VIP summary",
+                                                    fontSize = 12.sp,
+                                                    color = Color(0xFF86868E)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    if (briefingPlaying) {
+                                                        audio.stopSpeaking()
+                                                        briefingPlaying = false
+                                                    } else {
+                                                        briefingPlaying = true
+                                                        submitQuery("Give me a quick 2-sentence morning briefing", fromVoice = true)
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF7AA2F7))
+                                            ) {
+                                                Icon(
+                                                    if (briefingPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Play brief",
+                                                    tint = Color(0xFF080B12)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // 1-Line Up Next Card
+                                    Surface(
+                                        onClick = { submitQuery("What is my next meeting?") },
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = Color(0xFF13151A),
+                                        border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.07f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.CalendarToday, contentDescription = null, tint = Color(0xFF7AA2F7), modifier = Modifier.size(18.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Next Meeting", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF5F4F0))
+                                                Text("Check calendar & auto-join", fontSize = 12.sp, color = Color(0xFF86868E))
+                                            }
+                                        }
+                                    }
+
+                                    // 2 Minimal Quick Workflows
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Surface(
+                                            onClick = { submitQuery("Run Commute Mode: check unread messages and open Spotify") },
+                                            shape = RoundedCornerShape(18.dp),
+                                            color = Color(0xFF13151A),
+                                            border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.07f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color(0xFF7AA2F7), modifier = Modifier.size(16.dp))
+                                                Text("Commute", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF5F4F0))
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = { submitQuery("Prep my next meeting and check notifications") },
+                                            shape = RoundedCornerShape(18.dp),
+                                            color = Color(0xFF13151A),
+                                            border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.07f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color(0xFF7AA2F7), modifier = Modifier.size(16.dp))
+                                                Text("Meeting Prep", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF5F4F0))
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -1050,10 +1194,7 @@ fun JarvisHudScreen() {
                                 mutableStateOf(JarvisCoreService.getHotwordMode(context))
                             }
                             var wakeWordInput by remember {
-                                mutableStateOf(JarvisCoreService.getWakeWord(context))
-                            }
-                            var savedWakeWord by remember {
-                                mutableStateOf(JarvisCoreService.getWakeWord(context))
+                                mutableStateOf(savedWakeWord)
                             }
                             var geminiKeyInput by remember {
                                 mutableStateOf(brain.getGeminiApiKey())
@@ -1064,8 +1205,8 @@ fun JarvisHudScreen() {
                             var enrollPromptText by remember { mutableStateOf<String?>(null) }
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = Color(0xFF111827),
-                                border = BorderStroke(1.dp, Color(0xFF1F2937))
+                                color = Color(0xFF13151A),
+                                border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.07f))
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -1093,6 +1234,11 @@ fun JarvisHudScreen() {
                                         is HotwordState.Error -> "Error: ${s.message}"
                                     }
                                     Text(statusLabel, color = Color(0xFF94A3B8), fontSize = 12.sp)
+                                    Text(
+                                        "Zero-battery pocket wake: map a Bixby Quick Command or Google Assistant to \"open Ask Jarvis\".",
+                                        color = Color(0xFF64748B),
+                                        fontSize = 11.sp
+                                    )
 
                                     Text("Hotword Mode", color = Color(0xFFE2E8F0), fontSize = 13.sp)
                                     Row(
@@ -1132,11 +1278,15 @@ fun JarvisHudScreen() {
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         modifier = Modifier.horizontalScroll(rememberScrollState())
                                     ) {
-                                        listOf("jarvis", "hey jarvis", "computer", "atlas").forEach { preset ->
+                                        listOf("friday", "hey friday", "jarvis", "ultron").forEach { preset ->
                                             val active = savedWakeWord == preset
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = if (active) Color(0xFF1D4ED8) else Color(0xFF1E293B),
+                                                color = if (active) Color(0xFF1B1E25) else Color(0xFF0B0C0E),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (active) Color(0xFF7AA2F7) else Color(0xFFF5F4F0).copy(alpha = 0.07f)
+                                                ),
                                                 modifier = Modifier.clickable {
                                                     wakeWordInput = preset
                                                     savedWakeWord = preset
@@ -1251,8 +1401,8 @@ fun JarvisHudScreen() {
                         item {
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = Color(0xFF111827),
-                                border = BorderStroke(1.dp, Color(0xFF1F2937))
+                                color = Color(0xFF13151A),
+                                border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.07f))
                             ) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text("One UI 9 Permissions", fontWeight = FontWeight.SemiBold, color = Color.White)
@@ -1282,6 +1432,17 @@ fun JarvisHudScreen() {
                                     }
                                     PermissionRow("Default Assistant (Buds 3)", false) {
                                         context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                                    }
+                                    PermissionRow("Unrestricted Battery (No Deep Sleep)", isBatteryUnrestricted) {
+                                        val reqIntent = Intent(
+                                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                            Uri.parse("package:${context.packageName}")
+                                        )
+                                        try {
+                                            context.startActivity(reqIntent)
+                                        } catch (_: Exception) {
+                                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                        }
                                     }
                                 }
                             }
@@ -1316,7 +1477,7 @@ fun JarvisHudScreen() {
                     ) {
                         Box(modifier = Modifier.weight(1f)) {
                             if (promptText.isEmpty()) {
-                                Text("Ask Jarvis anything...", color = Color(0xFF71717A), fontSize = 14.sp)
+                                Text("Ask $assistantName…", color = Color(0xFF86868E), fontSize = 14.sp)
                             }
                             BasicTextField(
                                 value = promptText,
@@ -1340,9 +1501,9 @@ fun JarvisHudScreen() {
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF22252B))
+                                .background(Color(0xFF1B1E25))
                         ) {
-                            Icon(Icons.Rounded.Mic, contentDescription = "Voice trigger", tint = Color(0xFF93C5FD))
+                            Icon(Icons.Rounded.Mic, contentDescription = "Voice trigger", tint = Color(0xFF7AA2F7))
                         }
                         Button(
                             onClick = {
@@ -1352,8 +1513,8 @@ fun JarvisHudScreen() {
                             },
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF93C5FD),
-                                contentColor = Color(0xFF0D0E10)
+                                containerColor = Color(0xFF7AA2F7),
+                                contentColor = Color(0xFF080B12)
                             ),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                             modifier = Modifier.height(38.dp)
@@ -1363,11 +1524,11 @@ fun JarvisHudScreen() {
                     }
                 }
 
-                // Floating Liquid-Glass Capsule Navbar
+                // Floating Capsule Navbar
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xFF17191D).copy(alpha = 0.90f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                    color = Color(0xFF13151A).copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.08f)),
                     shadowElevation = 12.dp
                 ) {
                     Row(
@@ -1376,14 +1537,29 @@ fun JarvisHudScreen() {
                             .padding(6.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        NavPillItem("Home", Icons.Rounded.Home, selectedTab == JarvisTab.HOME) { selectedTab = JarvisTab.HOME }
-                        NavPillItem("Routines", Icons.Rounded.AutoAwesome, selectedTab == JarvisTab.ROUTINES) { selectedTab = JarvisTab.ROUTINES }
+                        NavPillItem("Brief", Icons.Rounded.Home, selectedTab == JarvisTab.HOME) { selectedTab = JarvisTab.HOME }
+                        NavPillItem("Workflows", Icons.Rounded.Bolt, selectedTab == JarvisTab.ROUTINES) { selectedTab = JarvisTab.ROUTINES }
                         NavPillItem("Memory", Icons.Rounded.History, selectedTab == JarvisTab.MEMORY) { selectedTab = JarvisTab.MEMORY }
                         NavPillItem("System", Icons.Rounded.Settings, selectedTab == JarvisTab.SYSTEM) { selectedTab = JarvisTab.SYSTEM }
                     }
                 }
             }
         }
+    }
+
+    if (showProfileSheet) {
+        ProfilePersonalizationSheet(
+            userName = userName,
+            personaMode = personaMode,
+            archetype = archetype,
+            customInstructions = customInstructions,
+            vipContacts = vipContacts,
+            onUserNameChange = { userName = it; brain.setUserName(it) },
+            onPersonaModeChange = { personaMode = it; brain.setPersonaMode(it) },
+            onArchetypeChange = { archetype = it; brain.setArchetype(it) },
+            onInstructionsChange = { customInstructions = it; brain.setCustomInstructions(it) },
+            onDismiss = { showProfileSheet = false }
+        )
     }
 
     restrictedGuideTarget?.let { target ->
@@ -1778,8 +1954,8 @@ private fun RowScope.NavPillItem(
             .weight(1f)
             .height(46.dp),
         shape = CircleShape,
-        color = if (selected) Color(0xFF22252B) else Color.Transparent,
-        border = if (selected) BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)) else null
+        color = if (selected) Color(0xFF1B1E25) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.08f)) else null
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1788,14 +1964,14 @@ private fun RowScope.NavPillItem(
             Icon(
                 icon,
                 contentDescription = label,
-                tint = if (selected) Color(0xFF93C5FD) else Color(0xFFA1A1AA),
+                tint = if (selected) Color(0xFF7AA2F7) else Color(0xFFA6A6AD),
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 label,
                 fontSize = 11.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) Color(0xFF93C5FD) else Color(0xFFA1A1AA)
+                color = if (selected) Color(0xFF7AA2F7) else Color(0xFFA6A6AD)
             )
         }
     }
@@ -1919,4 +2095,201 @@ private fun hasUsageStatsPermission(context: Context): Boolean {
         context.packageName
     )
     return mode == AppOpsManager.MODE_ALLOWED
+}
+
+
+@Composable
+private fun SignatureVoiceWaveCore(
+    orbState: OrbState,
+    isBriefingPlaying: Boolean,
+    onClick: () -> Unit
+) {
+    val active = orbState != OrbState.IDLE || isBriefingPlaying
+    val infiniteTransition = rememberInfiniteTransition(label = "voiceWave")
+    val offsets = listOf(0, 120, 240, 360, 480)
+    val baseHeights = listOf(16f, 28f, 14f, 28f, 16f)
+
+    Box(
+        modifier = Modifier
+            .size(112.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF13151A))
+            .border(
+                width = 1.dp,
+                color = if (active) Color(0xFF7AA2F7).copy(alpha = 0.55f) else Color(0xFFF5F4F0).copy(alpha = 0.10f),
+                shape = CircleShape
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            offsets.forEachIndexed { idx, delayMs ->
+                val scaleY by infiniteTransition.animateFloat(
+                    initialValue = if (active) 0.30f else 0.35f,
+                    targetValue = if (active) 1.0f else 0.60f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(
+                            durationMillis = if (active) 550 else 1900,
+                            delayMillis = delayMs,
+                            easing = FastOutSlowInEasing
+                        ),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "bar$idx"
+                )
+                Box(
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height((baseHeights[idx] * scaleY).dp)
+                        .clip(CircleShape)
+                        .background(if (idx == 2) Color(0xFFF5F4F0) else Color(0xFF7AA2F7))
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProfilePersonalizationSheet(
+    userName: String,
+    personaMode: String,
+    archetype: String,
+    customInstructions: String,
+    vipContacts: List<String>,
+    onUserNameChange: (String) -> Unit,
+    onPersonaModeChange: (String) -> Unit,
+    onArchetypeChange: (String) -> Unit,
+    onInstructionsChange: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF13151A),
+        contentColor = Color(0xFFF5F4F0)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1B1E25))
+                        .border(1.dp, Color(0xFF7AA2F7).copy(alpha = 0.5f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        userName.take(1).uppercase(),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF7AA2F7)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(userName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFF5F4F0))
+                    Text("Voiceprint & Personalization", fontSize = 12.sp, color = Color(0xFF86868E))
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("MODE", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF86868E))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("Work", "Driving", "Focus", "Personal").forEach { mode ->
+                        val selected = personaMode == mode
+                        Surface(
+                            onClick = { onPersonaModeChange(mode) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) Color(0xFF7AA2F7) else Color(0xFF0B0C0E),
+                            border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.08f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                mode,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color(0xFF080B12) else Color(0xFFA6A6AD),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("PERSONA", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF86868E))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("FRIDAY", "JARVIS", "Executive").forEach { arch ->
+                        val selected = archetype == arch
+                        Surface(
+                            onClick = { onArchetypeChange(arch) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) Color(0xFF1B1E25) else Color(0xFF0B0C0E),
+                            border = BorderStroke(1.dp, if (selected) Color(0xFF7AA2F7) else Color(0xFFF5F4F0).copy(alpha = 0.08f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                arch,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) Color(0xFF7AA2F7) else Color(0xFFA6A6AD),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = userName,
+                onValueChange = onUserNameChange,
+                label = { Text("Call me", fontSize = 12.sp) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = customInstructions,
+                onValueChange = onInstructionsChange,
+                label = { Text("Instructions", fontSize = 12.sp) },
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (vipContacts.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("VIPS", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Color(0xFF86868E))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        vipContacts.forEach { vip ->
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFF0B0C0E),
+                                border = BorderStroke(1.dp, Color(0xFFF5F4F0).copy(alpha = 0.08f))
+                            ) {
+                                Text(
+                                    vip,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFFF5F4F0),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
