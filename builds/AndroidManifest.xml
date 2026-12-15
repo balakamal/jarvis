@@ -32,6 +32,9 @@
         android:name="android.permission.WAKE_LOCK" />
 
     <uses-permission
+        android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <uses-permission
         android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <uses-permission
@@ -115,6 +118,25 @@
             android:name="com.jarvis.assistant.ui.MainActivity"
             android:exported="true"
             android:windowSoftInputMode="0x10">
+
+            <intent-filter>
+
+                <action
+                    android:name="android.intent.action.MAIN" />
+
+                <category
+                    android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:theme="@ref/0x1030055"
+            android:label="Ask Jarvis"
+            android:name="com.jarvis.assistant.ui.VoiceTriggerActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true">
 
             <intent-filter>
 
