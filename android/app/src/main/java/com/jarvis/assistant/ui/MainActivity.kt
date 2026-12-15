@@ -82,6 +82,7 @@ import com.jarvis.assistant.BuildConfig
 import com.jarvis.assistant.JarvisApp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.jarvis.assistant.audio.BudsAudioManager
+import com.jarvis.assistant.audio.HotwordMode
 import com.jarvis.assistant.audio.HotwordState
 import com.jarvis.assistant.audio.SpeakerVoiceprint
 import com.jarvis.assistant.brain.AppUpdateManager
@@ -185,7 +186,7 @@ fun JarvisHudScreen() {
     val dao = app.database.jarvisDao()
     val scope = rememberCoroutineScope()
     val brain = remember { JarvisBrain.getInstance(context) }
-    val audio = remember { BudsAudioManager(context) }
+    val audio = remember { BudsAudioManager.getInstance(context) }
     val updateManager = remember { AppUpdateManager(context) }
 
     val logs by dao.observeRecentLogs().collectAsState(initial = emptyList())
@@ -283,7 +284,7 @@ fun JarvisHudScreen() {
 
     val readyCount = listOf(isNotifEnabled, isAccessEnabled, isUsageEnabled).count { it }
 
-    fun submitQuery(query: String) {
+    fun submitQuery(query: String, fromVoice: Boolean = false) {
         val q = query.trim()
         if (q.isEmpty()) return
         selectedTab = JarvisTab.HOME
@@ -301,7 +302,9 @@ fun JarvisHudScreen() {
                     }
                 )
                 ConversationStore.completeJarvisMessage(thinkingId, res)
-                audio.speak(res)
+                if (fromVoice) {
+                    audio.speak(res)
+                }
             } catch (e: Exception) {
                 ConversationStore.completeJarvisMessage(
                     thinkingId,
@@ -328,9 +331,14 @@ fun JarvisHudScreen() {
             return
         }
         scope.launch {
-            val spoken = audio.askAndListen("Listening.", listenTimeoutMs = 8_000L)
-            if (!spoken.isNullOrBlank()) {
-                submitQuery(spoken)
+            JarvisCoreService.pauseHotword()
+            try {
+                val spoken = audio.askAndListen("Listening.", listenTimeoutMs = 8_000L)
+                if (!spoken.isNullOrBlank()) {
+                    submitQuery(spoken, fromVoice = true)
+                }
+            } finally {
+                JarvisCoreService.resumeHotword()
             }
         }
     }
@@ -1037,8 +1045,14 @@ fun JarvisHudScreen() {
                         }
                         item {
                             val hotwordState by JarvisCoreService.hotwordState.collectAsState()
-                            var hotwordEnabled by remember {
-                                mutableStateOf(JarvisCoreService.isHotwordEnabled(context))
+                            var hotwordMode by remember {
+                                mutableStateOf(JarvisCoreService.getHotwordMode(context))
+                            }
+                            var wakeWordInput by remember {
+                                mutableStateOf(JarvisCoreService.getWakeWord(context))
+                            }
+                            var savedWakeWord by remember {
+                                mutableStateOf(JarvisCoreService.getWakeWord(context))
                             }
                             var geminiKeyInput by remember {
                                 mutableStateOf(brain.getGeminiApiKey())
@@ -1057,33 +1071,108 @@ fun JarvisHudScreen() {
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
-                                        "Wake Word (\"Jarvis\") & Agent",
+                                        "Wake Word (\"$savedWakeWord\") & Agent",
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White
                                     )
                                     val statusLabel = when (val s = hotwordState) {
-                                        is HotwordState.Listening -> "Listening for \"Jarvis\" (phone mic)"
-                                        is HotwordState.Paused -> "Paused during active voice command"
-                                        is HotwordState.Ready -> "Model ready (toggle on to listen)"
+                                        is HotwordState.Listening -> "Listening for \"$savedWakeWord\" (${hotwordMode.label})"
+                                        is HotwordState.Paused -> "Paused (screen off or active voice command)"
+                                        is HotwordState.Ready -> if (hotwordMode == HotwordMode.OFF) {
+                                            "Off (saves battery • use Buds 3 or mic button)"
+                                        } else {
+                                            "Model ready"
+                                        }
                                         is HotwordState.Downloading -> "Downloading wake-word model ${(s.progress * 100).toInt()}%"
-                                        is HotwordState.ModelMissing -> "Wake-word model not downloaded (~40 MB)"
+                                        is HotwordState.ModelMissing -> if (hotwordMode == HotwordMode.OFF) {
+                                            "Off (optional ~40 MB wake-word model)"
+                                        } else {
+                                            "Wake-word model not downloaded (~40 MB)"
+                                        }
                                         is HotwordState.Error -> "Error: ${s.message}"
                                     }
                                     Text(statusLabel, color = Color(0xFF94A3B8), fontSize = 12.sp)
 
+                                    Text("Hotword Mode", color = Color(0xFFE2E8F0), fontSize = 13.sp)
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Text("Always-on \"Jarvis\" wake", color = Color(0xFFE2E8F0), fontSize = 14.sp)
-                                        Switch(
-                                            checked = hotwordEnabled,
-                                            onCheckedChange = { checked ->
-                                                hotwordEnabled = checked
-                                                JarvisCoreService.setHotwordEnabled(checked)
+                                        HotwordMode.entries.forEach { mode ->
+                                            val selected = hotwordMode == mode
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (selected) Color(0xFF2563EB) else Color(0xFF1E293B),
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (selected) Color(0xFF60A5FA) else Color(0xFF334155)
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clickable {
+                                                        hotwordMode = mode
+                                                        JarvisCoreService.setHotwordMode(mode)
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = mode.label,
+                                                    color = if (selected) Color.White else Color(0xFFCBD5E1),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
+                                                )
                                             }
+                                        }
+                                    }
+
+                                    Text("Custom Wake Word", color = Color(0xFFE2E8F0), fontSize = 13.sp)
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                                    ) {
+                                        listOf("jarvis", "hey jarvis", "computer", "atlas").forEach { preset ->
+                                            val active = savedWakeWord == preset
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (active) Color(0xFF1D4ED8) else Color(0xFF1E293B),
+                                                modifier = Modifier.clickable {
+                                                    wakeWordInput = preset
+                                                    savedWakeWord = preset
+                                                    JarvisCoreService.setWakeWord(preset)
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = preset,
+                                                    color = Color(0xFFE2E8F0),
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        OutlinedTextField(
+                                            value = wakeWordInput,
+                                            onValueChange = { wakeWordInput = it },
+                                            label = { Text("Wake word phrase", fontSize = 12.sp) },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
                                         )
+                                        Button(
+                                            onClick = {
+                                                JarvisCoreService.setWakeWord(wakeWordInput)
+                                                savedWakeWord = JarvisCoreService.getWakeWord(context)
+                                                wakeWordInput = savedWakeWord
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB))
+                                        ) {
+                                            Text("Save", fontSize = 12.sp)
+                                        }
                                     }
 
                                     if (hotwordState is HotwordState.ModelMissing || hotwordState is HotwordState.Error) {
@@ -1098,9 +1187,9 @@ fun JarvisHudScreen() {
 
                                     Text(
                                         text = enrollPromptText ?: if (isVoiceEnrolled) {
-                                            "Voiceprint enrolled: only your voice triggers \"Jarvis\""
+                                            "Voiceprint enrolled: only your voice triggers \"$savedWakeWord\""
                                         } else {
-                                            "Voiceprint not enrolled (any voice saying \"Jarvis\" can wake)"
+                                            "Voiceprint not enrolled (any voice saying \"$savedWakeWord\" can wake)"
                                         },
                                         color = if (isVoiceEnrolled) Color(0xFF34D399) else Color(0xFF94A3B8),
                                         fontSize = 12.sp

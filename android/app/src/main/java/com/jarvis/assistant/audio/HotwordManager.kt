@@ -1,11 +1,16 @@
 package com.jarvis.assistant.audio
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +34,12 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 import kotlin.math.sqrt
 
+enum class HotwordMode(val label: String) {
+    OFF("Off"),
+    SCREEN_ON_ONLY("Screen-On Only"),
+    ALWAYS_ON("Always On")
+}
+
 sealed class HotwordState {
     data object ModelMissing : HotwordState()
     data class Downloading(val progress: Float) : HotwordState()
@@ -39,9 +50,8 @@ sealed class HotwordState {
 }
 
 /**
- * Always-on offline wake-word detector ("Jarvis" / "Hey Jarvis") using Vosk grammar-restricted KWS
- * on the phone's VOICE_RECOGNITION mic so it works with or without Galaxy Buds 3 connected
- * and never forces Buds 3 into low-bitrate Bluetooth SCO call audio.
+ * Offline wake-word detector using Vosk grammar-restricted KWS on the phone's VOICE_RECOGNITION mic.
+ * Defaults to OFF to save battery; supports Screen-On Only, Always On, and custom wake words.
  */
 class HotwordManager(
     private val context: Context,
@@ -49,6 +59,7 @@ class HotwordManager(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val modelDir = File(context.filesDir, "vosk-model")
 
     private val httpClient = OkHttpClient.Builder()
@@ -63,6 +74,7 @@ class HotwordManager(
     private var voskModel: Model? = null
     private var listenJob: Job? = null
     private var downloadJob: Job? = null
+    private var screenReceiverRegistered = false
 
     @Volatile
     private var pausedForCommand = false
@@ -70,19 +82,84 @@ class HotwordManager(
     @Volatile
     private var lastTriggerMs = 0L
 
-    init {
-        refreshModelState()
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (getMode() != HotwordMode.SCREEN_ON_ONLY) return
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> stopListening()
+                Intent.ACTION_SCREEN_ON -> startListening()
+            }
+        }
     }
 
-    fun isEnabled(): Boolean = prefs.getBoolean(KEY_ENABLED, true)
+    init {
+        refreshModelState()
+        registerScreenReceiver()
+    }
+
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(screenReceiver, filter)
+            }
+            screenReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to register screen receiver: ${e.message}")
+        }
+    }
+
+    fun getMode(): HotwordMode {
+        val raw = prefs.getString(KEY_MODE, null)
+        return HotwordMode.entries.firstOrNull { it.name == raw } ?: HotwordMode.OFF
+    }
+
+    fun setMode(mode: HotwordMode) {
+        prefs.edit()
+            .putString(KEY_MODE, mode.name)
+            .putBoolean(KEY_ENABLED, mode != HotwordMode.OFF)
+            .apply()
+        if (mode == HotwordMode.OFF) {
+            stopListening()
+        } else if (mode == HotwordMode.SCREEN_ON_ONLY && powerManager?.isInteractive == false) {
+            stopListening()
+        } else {
+            startListening()
+        }
+    }
+
+    fun isEnabled(): Boolean = getMode() != HotwordMode.OFF
 
     fun setEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
-        if (enabled) {
-            startListening()
-        } else {
+        setMode(if (enabled) HotwordMode.SCREEN_ON_ONLY else HotwordMode.OFF)
+    }
+
+    fun getWakeWord(): String {
+        val saved = prefs.getString(KEY_WAKE_WORD, DEFAULT_WAKE_WORD).orEmpty()
+        return sanitizeWakeWord(saved)
+    }
+
+    fun setWakeWord(phrase: String) {
+        val clean = sanitizeWakeWord(phrase)
+        prefs.edit().putString(KEY_WAKE_WORD, clean).apply()
+        if (listenJob?.isActive == true) {
             stopListening()
+            startListening()
         }
+    }
+
+    private fun sanitizeWakeWord(raw: String): String {
+        val cleaned = raw.lowercase()
+            .replace(Regex("[^a-z\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return cleaned.ifBlank { DEFAULT_WAKE_WORD }
     }
 
     fun isModelInstalled(): Boolean {
@@ -183,7 +260,12 @@ class HotwordManager(
     }
 
     fun startListening() {
-        if (!isEnabled() || !isModelInstalled()) {
+        val mode = getMode()
+        if (mode == HotwordMode.OFF || !isModelInstalled()) {
+            refreshModelState()
+            return
+        }
+        if (mode == HotwordMode.SCREEN_ON_ONLY && powerManager?.isInteractive == false) {
             refreshModelState()
             return
         }
@@ -195,12 +277,14 @@ class HotwordManager(
         }
         if (listenJob?.isActive == true) return
 
+        val wakePhrase = getWakeWord()
         listenJob = scope.launch {
             var audioRecord: AudioRecord? = null
             var recognizer: Recognizer? = null
+            var consecutiveReadErrors = 0
             try {
                 val model = voskModel ?: Model(modelDir.absolutePath).also { voskModel = it }
-                val grammar = """["jarvis", "hey jarvis", "yes", "no", "okay", "hello", "what", "how", "the", "and", "is", "[unk]"]"""
+                val grammar = buildGrammarJson(wakePhrase)
                 recognizer = Recognizer(model, SAMPLE_RATE.toFloat(), grammar).apply {
                     setWords(true)
                 }
@@ -211,41 +295,67 @@ class HotwordManager(
                     AudioFormat.ENCODING_PCM_16BIT
                 ).coerceAtLeast(4096)
 
-                audioRecord = AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf * 2
-                )
-                if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
-                    _state.value = HotwordState.Error("Mic init failed")
-                    return@launch
+                fun createAndStartAudioRecord(): AudioRecord? {
+                    val rec = AudioRecord(
+                        MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                        SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBuf * 2
+                    )
+                    if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                        rec.release()
+                        return null
+                    }
+                    rec.startRecording()
+                    return rec
                 }
 
-                audioRecord.startRecording()
-                _state.value = HotwordState.Listening
+                fun releaseAudioRecord() {
+                    try {
+                        audioRecord?.stop()
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        audioRecord?.release()
+                    } catch (_: Exception) {
+                    }
+                    audioRecord = null
+                }
+
                 val buffer = ShortArray(2048)
                 val ringBuffer = ShortArray(RING_BUFFER_SAMPLES)
                 var ringWriteIdx = 0
                 var speechHangoverFrames = 0
 
                 while (isActive) {
-                    if (pausedForCommand) {
-                        if (audioRecord.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                            audioRecord.stop()
+                    if (pausedForCommand || (getMode() == HotwordMode.SCREEN_ON_ONLY && powerManager?.isInteractive == false)) {
+                        if (audioRecord != null) {
+                            releaseAudioRecord()
                         }
                         _state.value = HotwordState.Paused
-                        delay(150L)
+                        delay(200L)
                         continue
-                    } else if (audioRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                        audioRecord.startRecording()
+                    }
+
+                    if (audioRecord == null) {
+                        audioRecord = createAndStartAudioRecord()
+                        if (audioRecord == null) {
+                            consecutiveReadErrors++
+                            if (consecutiveReadErrors >= 3) {
+                                _state.value = HotwordState.Error("Mic init failed")
+                                break
+                            }
+                            delay(500L * consecutiveReadErrors)
+                            continue
+                        }
                         _state.value = HotwordState.Listening
                     }
 
-                    val read = audioRecord.read(buffer, 0, buffer.size)
+                    val rec = audioRecord ?: continue
+                    val read = rec.read(buffer, 0, buffer.size)
                     if (read > 0) {
-                        // Append into rolling 1.5s ring buffer for speaker verification
+                        consecutiveReadErrors = 0
                         for (i in 0 until read) {
                             ringBuffer[ringWriteIdx] = buffer[i]
                             ringWriteIdx = (ringWriteIdx + 1) % RING_BUFFER_SAMPLES
@@ -253,28 +363,27 @@ class HotwordManager(
 
                         val rms = computeRms(buffer, read)
                         if (rms >= VAD_RMS_THRESHOLD) {
-                            speechHangoverFrames = 6
+                            speechHangoverFrames = 5
                         } else if (speechHangoverFrames > 0) {
                             speechHangoverFrames--
                         } else {
-                            // Silence / low ambient noise: skip feeding recognizer to prevent drift
                             continue
                         }
 
                         val isFinal = recognizer.acceptWaveForm(buffer, read)
                         if (isFinal) {
                             val resultJson = recognizer.result
-                            if (isHighConfidenceWakeWord(resultJson)) {
+                            if (isHighConfidenceWakeWord(resultJson, wakePhrase)) {
                                 val clip = extractOrderedClip(ringBuffer, ringWriteIdx)
                                 val (isOwner, sim) = SpeakerVoiceprint.matchesOwner(context, clip)
-                                Log.d(TAG, "Wake candidate: owner=$isOwner sim=$sim")
+                                Log.d(TAG, "Wake candidate '$wakePhrase': owner=$isOwner sim=$sim")
                                 if (isOwner) {
                                     val now = System.currentTimeMillis()
                                     if (now - lastTriggerMs > TRIGGER_COOLDOWN_MS) {
                                         lastTriggerMs = now
                                         recognizer.reset()
                                         pausedForCommand = true
-                                        audioRecord.stop()
+                                        releaseAudioRecord()
                                         _state.value = HotwordState.Paused
                                         onWakeDetected()
                                     }
@@ -283,8 +392,17 @@ class HotwordManager(
                                 }
                             }
                         }
+                    } else if (read < 0) {
+                        consecutiveReadErrors++
+                        Log.w(TAG, "AudioRecord.read error: $read (attempt $consecutiveReadErrors)")
+                        releaseAudioRecord()
+                        if (consecutiveReadErrors >= 3) {
+                            _state.value = HotwordState.Error("Mic interrupted ($read)")
+                            break
+                        }
+                        delay(400L * consecutiveReadErrors)
                     } else {
-                        delay(20L)
+                        delay(25L)
                     }
                 }
             } catch (e: SecurityException) {
@@ -297,7 +415,10 @@ class HotwordManager(
                     audioRecord?.stop()
                 } catch (_: Exception) {
                 }
-                audioRecord?.release()
+                try {
+                    audioRecord?.release()
+                } catch (_: Exception) {
+                }
                 recognizer?.close()
                 if (_state.value is HotwordState.Listening || _state.value is HotwordState.Paused) {
                     _state.value = if (isModelInstalled()) HotwordState.Ready else HotwordState.ModelMissing
@@ -326,6 +447,13 @@ class HotwordManager(
     fun release() {
         stopListening()
         downloadJob?.cancel()
+        if (screenReceiverRegistered) {
+            try {
+                context.unregisterReceiver(screenReceiver)
+            } catch (_: Exception) {
+            }
+            screenReceiverRegistered = false
+        }
         voskModel?.close()
         voskModel = null
     }
@@ -410,16 +538,28 @@ class HotwordManager(
         return out
     }
 
-    private fun isHighConfidenceWakeWord(jsonStr: String?): Boolean {
+    private fun buildGrammarJson(wakePhrase: String): String {
+        val phraseWords = wakePhrase.split(" ").filter { it.isNotBlank() }
+        val entries = linkedSetOf<String>().apply {
+            add(wakePhrase)
+            addAll(phraseWords)
+            addAll(listOf("yes", "no", "okay", "hello", "what", "how", "the", "and", "is", "[unk]"))
+        }
+        return org.json.JSONArray(entries.toList()).toString()
+    }
+
+    private fun isHighConfidenceWakeWord(jsonStr: String?, wakePhrase: String): Boolean {
         if (jsonStr.isNullOrBlank()) return false
         return try {
             val obj = JSONObject(jsonStr)
-            val text = obj.optString("text", "").lowercase()
-            if (!text.contains("jarvis")) return false
+            val text = obj.optString("text", "").lowercase().trim()
+            if (!text.contains(wakePhrase)) return false
+            val targetWords = wakePhrase.split(" ").filter { it.isNotBlank() }.toSet()
             val words = obj.optJSONArray("result") ?: return false
             for (i in 0 until words.length()) {
                 val w = words.optJSONObject(i) ?: continue
-                if (w.optString("word").equals("jarvis", ignoreCase = true)) {
+                val wordStr = w.optString("word").lowercase()
+                if (wordStr in targetWords) {
                     val conf = w.optDouble("conf", 0.0)
                     if (conf >= MIN_WAKE_CONFIDENCE) return true
                 }
@@ -434,9 +574,12 @@ class HotwordManager(
         private const val TAG = "HotwordManager"
         private const val PREFS_NAME = "jarvis_hotword"
         private const val KEY_ENABLED = "hotword_enabled"
+        private const val KEY_MODE = "hotword_mode"
+        private const val KEY_WAKE_WORD = "wake_word"
+        private const val DEFAULT_WAKE_WORD = "jarvis"
         private const val SAMPLE_RATE = 16000
         private const val RING_BUFFER_SAMPLES = 24000
-        private const val VAD_RMS_THRESHOLD = 380.0
+        private const val VAD_RMS_THRESHOLD = 550.0
         private const val MIN_WAKE_CONFIDENCE = 0.78
         private const val TRIGGER_COOLDOWN_MS = 2500L
         private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"

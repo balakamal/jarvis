@@ -4,9 +4,12 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -59,9 +62,11 @@ class LocalLlmManager(private val context: Context) {
     private val modelsDir = File(context.filesDir, "models").apply { mkdirs() }
     private val prefs = context.getSharedPreferences("jarvis_llm", Context.MODE_PRIVATE)
     private val inferenceMutex = Mutex()
+    private val idleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var llmInference: LlmInference? = null
     private var loadedModelPath: String? = null
     private var activeDownloadJob: Job? = null
+    private var idleUnloadJob: Job? = null
 
     private val downloadClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -253,6 +258,7 @@ class LocalLlmManager(private val context: Context) {
         history: List<Pair<String, String>> = emptyList()
     ): String? = withContext(Dispatchers.IO) {
         val modelFile = getActiveModelFile() ?: return@withContext null
+        idleUnloadJob?.cancel()
         inferenceMutex.withLock {
             try {
                 if (llmInference == null || loadedModelPath != modelFile.absolutePath) {
@@ -263,22 +269,16 @@ class LocalLlmManager(private val context: Context) {
                     llmInference = createInferenceWithGpuFallback(modelFile.absolutePath)
                     loadedModelPath = modelFile.absolutePath
                 }
-                val recentHistory = history.takeLast(3)
-                val historyBlock = if (recentHistory.isEmpty()) {
-                    ""
-                } else {
-                    recentHistory.joinToString("\n") { (u, a) ->
-                        "User: ${u.take(220)}\nAssistant: ${a.take(260)}"
-                    } + "\n"
-                }
-                val rawFormatted = "You are Jarvis, a concise personal assistant on Android.\n\n${historyBlock}User: $prompt\nAssistant:"
-                // Guard against exceeding the 2048-token KV cache (prevents native MediaPipe abort)
-                val formatted = if (rawFormatted.length > MAX_PROMPT_CHARS) {
-                    rawFormatted.takeLast(MAX_PROMPT_CHARS)
-                } else {
-                    rawFormatted
-                }
+                val formatted = buildSafePrompt(prompt, history)
                 llmInference?.generateResponse(formatted)?.trim()?.takeIf { it.isNotBlank() }
+            } catch (oom: OutOfMemoryError) {
+                try {
+                    llmInference?.close()
+                } catch (_: Throwable) {
+                }
+                llmInference = null
+                loadedModelPath = null
+                "Local model ran out of memory. Try a smaller model or Gemini API fallback."
             } catch (t: Throwable) {
                 try {
                     llmInference?.close()
@@ -287,7 +287,40 @@ class LocalLlmManager(private val context: Context) {
                 llmInference = null
                 loadedModelPath = null
                 "Local model error: ${t.message ?: "inference reset"}"
+            } finally {
+                scheduleIdleUnload()
             }
+        }
+    }
+
+    private fun buildSafePrompt(prompt: String, history: List<Pair<String, String>>): String {
+        val header = "You are Jarvis, a concise personal assistant on Android.\n\n"
+        val footer = "User: $prompt\nAssistant:"
+        val budgetForHistory = (MAX_PROMPT_CHARS - header.length - footer.length).coerceAtLeast(0)
+        val recentHistory = history.takeLast(3)
+        val historyBlock = buildString {
+            for ((u, a) in recentHistory) {
+                val entry = "User: ${u.take(180)}\nAssistant: ${a.take(220)}\n"
+                if (length + entry.length <= budgetForHistory) {
+                    append(entry)
+                }
+            }
+        }
+        val combined = "$header$historyBlock$footer"
+        return if (combined.length > MAX_PROMPT_CHARS) {
+            // Preserve the header/instructions and tail of the user prompt rather than chopping instructions
+            val maxTail = (MAX_PROMPT_CHARS - header.length).coerceAtLeast(256)
+            header + footer.take(maxTail)
+        } else {
+            combined
+        }
+    }
+
+    private fun scheduleIdleUnload() {
+        idleUnloadJob?.cancel()
+        idleUnloadJob = idleScope.launch {
+            delay(IDLE_UNLOAD_MS)
+            closeInference()
         }
     }
 
@@ -334,6 +367,7 @@ class LocalLlmManager(private val context: Context) {
         private const val KEY_ACTIVE_MODEL = "active_model_name"
         private const val KEY_HF_TOKEN = "hf_token"
         private const val MAX_CONTEXT_TOKENS = 2048
-        private const val MAX_PROMPT_CHARS = 4200
+        private const val MAX_PROMPT_CHARS = 3200
+        private const val IDLE_UNLOAD_MS = 180_000L
     }
 }

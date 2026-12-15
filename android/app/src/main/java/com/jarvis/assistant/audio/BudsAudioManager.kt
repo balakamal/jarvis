@@ -1,7 +1,7 @@
 package com.jarvis.assistant.audio
 
 import android.Manifest
-import android.bluetooth.BluetoothAdapter
+import android.app.NotificationManager
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
@@ -9,15 +9,19 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import kotlinx.coroutines.CancellableContinuation
+import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,12 +41,21 @@ import kotlin.coroutines.resume
  * - Opens Bluetooth SCO / communication mic ONLY for a short window when
  *   Jarvis asks a question or is triggered, then releases it immediately.
  */
-class BudsAudioManager(private val context: Context) {
+class BudsAudioManager private constructor(private val context: Context) {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val audioMutex = Mutex()
     private var tts: TextToSpeech? = null
+    @Volatile
     private var isTtsReady = false
+    private var ttsInitDeferred = CompletableDeferred<Boolean>()
+
+    private val assistantAudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
 
     private val _earphoneConnected = MutableStateFlow(false)
     val earphoneConnected: StateFlow<Boolean> = _earphoneConnected
@@ -53,22 +66,35 @@ class BudsAudioManager(private val context: Context) {
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking
 
+    companion object {
+        private const val TAG = "BudsAudioManager"
+
+        @Volatile
+        private var INSTANCE: BudsAudioManager? = null
+
+        fun getInstance(context: Context): BudsAudioManager {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: BudsAudioManager(context.applicationContext).also { INSTANCE = it }
+            }
+        }
+    }
+
     init {
         initTts()
         refreshEarphoneStatus()
     }
 
     private fun initTts() {
+        ttsInitDeferred = CompletableDeferred()
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts?.language = Locale.US
-                tts?.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
+                tts?.setAudioAttributes(assistantAudioAttributes)
                 isTtsReady = true
+                ttsInitDeferred.complete(true)
+            } else {
+                isTtsReady = false
+                ttsInitDeferred.complete(false)
             }
         }
     }
@@ -103,8 +129,61 @@ class BudsAudioManager(private val context: Context) {
         }
     }
 
+    /**
+     * Returns true when voice output should be suppressed:
+     * - Media stream is muted or volume is 0 (always).
+     * - On phone speaker (no Buds/earphones): ringer is Silent/Vibrate or DND is Total Silence.
+     * - When Buds/earphones are connected: always speak as long as media volume > 0.
+     */
+    fun isOutputMuted(): Boolean {
+        val mediaVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (audioManager.isStreamMute(AudioManager.STREAM_MUSIC) || mediaVol <= 0) {
+            return true
+        }
+        if (isEarphonesConnected()) {
+            return false
+        }
+        if (audioManager.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
+            return true
+        }
+        val dnd = notificationManager?.currentInterruptionFilter
+        if (dnd == NotificationManager.INTERRUPTION_FILTER_NONE) {
+            return true
+        }
+        return false
+    }
+
+    private fun requestSpeechFocus(duckOnly: Boolean): AudioFocusRequest? {
+        val focusGain = if (duckOnly) {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        } else {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+        }
+        val req = AudioFocusRequest.Builder(focusGain)
+            .setAudioAttributes(assistantAudioAttributes)
+            .setAcceptsDelayedFocusGain(false)
+            .setOnAudioFocusChangeListener { /* transient assistant focus */ }
+            .build()
+        val granted = audioManager.requestAudioFocus(req)
+        return if (granted == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) req else null
+    }
+
+    private fun abandonSpeechFocus(req: AudioFocusRequest?) {
+        if (req != null) {
+            try {
+                audioManager.abandonAudioFocusRequest(req)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     suspend fun speak(text: String) {
-        if (!isTtsReady || text.isBlank()) return
+        if (text.isBlank() || isOutputMuted()) return
+        if (!isTtsReady) {
+            val ready = withTimeoutOrNull(1_500L) { ttsInitDeferred.await() } ?: false
+            if (!ready) return
+        }
+        val focusReq = requestSpeechFocus(duckOnly = true)
         _isSpeaking.value = true
         try {
             withContext(Dispatchers.Main) {
@@ -120,15 +199,25 @@ class BudsAudioManager(private val context: Context) {
                         override fun onError(id: String?) {
                             if (id == utteranceId && cont.isActive) cont.resume(Unit)
                         }
+
+                        override fun onError(id: String?, errorCode: Int) {
+                            if (id == utteranceId && cont.isActive) cont.resume(Unit)
+                        }
                     })
                     cont.invokeOnCancellation {
-                        tts?.stop()
+                        mainHandler.post { tts?.stop() }
                     }
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                    val params = Bundle().apply {
+                        putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                    }
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
                 }
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "TTS speak error: ${e.message}")
         } finally {
             _isSpeaking.value = false
+            abandonSpeechFocus(focusReq)
         }
     }
 
@@ -159,6 +248,7 @@ class BudsAudioManager(private val context: Context) {
         ) {
             return null
         }
+        val focusReq = requestSpeechFocus(duckOnly = false)
         val btConnected = refreshEarphoneStatus()
         routeMicToEarphones(true)
         if (btConnected) {
@@ -175,6 +265,7 @@ class BudsAudioManager(private val context: Context) {
         } finally {
             _isListening.value = false
             routeMicToEarphones(false)
+            abandonSpeechFocus(focusReq)
         }
     }
 
@@ -208,11 +299,26 @@ class BudsAudioManager(private val context: Context) {
             cont.resume(null)
             return@suspendCancellableCoroutine
         }
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+        val recognizer = try {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "createSpeechRecognizer failed: ${e.message}")
+            if (cont.isActive) cont.resume(null)
+            return@suspendCancellableCoroutine
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+
+        fun safeDestroy() {
+            mainHandler.post {
+                try {
+                    recognizer.destroy()
+                } catch (_: Exception) {
+                }
+            }
         }
 
         recognizer.setRecognitionListener(object : RecognitionListener {
@@ -225,7 +331,7 @@ class BudsAudioManager(private val context: Context) {
             override fun onEvent(eventType: Int, params: Bundle?) {}
 
             override fun onError(error: Int) {
-                recognizer.destroy()
+                safeDestroy()
                 if (cont.isActive) cont.resume(null)
             }
 
@@ -233,13 +339,19 @@ class BudsAudioManager(private val context: Context) {
                 val text = results
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
-                recognizer.destroy()
+                safeDestroy()
                 if (cont.isActive) cont.resume(text)
             }
         })
 
-        cont.invokeOnCancellation { recognizer.destroy() }
-        recognizer.startListening(intent)
+        cont.invokeOnCancellation { safeDestroy() }
+        try {
+            recognizer.startListening(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "startListening failed: ${e.message}")
+            safeDestroy()
+            if (cont.isActive) cont.resume(null)
+        }
     }
 
     fun release() {

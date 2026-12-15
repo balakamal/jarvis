@@ -538,14 +538,21 @@
             </div>
 
             <!-- Wake Word & Agent Card -->
-            <div class="p-4 rounded-[20px] bg-[#111827] border border-[#1F2937] space-y-2">
-              <div class="text-sm font-semibold text-white">Wake Word ("Jarvis") &amp; Agent</div>
-              <div class="text-xs text-[#94A3B8]">Listening for "Jarvis" (phone mic)</div>
-              <div class="flex justify-between items-center text-xs text-[#E2E8F0]">
-                <span>Always-on "Jarvis" wake</span>
-                <span class="px-2 py-0.5 rounded-full bg-[#34D399]/20 text-[#34D399]">On</span>
+            <div class="p-4 rounded-[20px] bg-[#111827] border border-[#1F2937] space-y-2.5">
+              <div class="text-sm font-semibold text-white">Wake Word ("jarvis") &amp; Agent</div>
+              <div class="text-xs text-[#94A3B8]">Off (saves battery • use Buds 3 or mic button)</div>
+              <div class="grid grid-cols-3 gap-1.5 text-[11px] text-center">
+                <span class="px-2 py-1.5 rounded-xl bg-[#2563EB] text-white font-semibold border border-[#60A5FA]">Off</span>
+                <span class="px-2 py-1.5 rounded-xl bg-[#1E293B] text-[#CBD5E1] border border-[#334155]">Screen-On Only</span>
+                <span class="px-2 py-1.5 rounded-xl bg-[#1E293B] text-[#CBD5E1] border border-[#334155]">Always On</span>
               </div>
-              <div class="text-xs text-[#34D399]">Voiceprint enrolled: only your voice triggers "Jarvis"</div>
+              <div class="flex flex-wrap gap-1.5 text-[11px]">
+                <span class="px-2.5 py-1 rounded-lg bg-[#1D4ED8] text-white">jarvis</span>
+                <span class="px-2.5 py-1 rounded-lg bg-[#1E293B] text-[#E2E8F0]">hey jarvis</span>
+                <span class="px-2.5 py-1 rounded-lg bg-[#1E293B] text-[#E2E8F0]">computer</span>
+                <span class="px-2.5 py-1 rounded-lg bg-[#1E293B] text-[#E2E8F0]">atlas</span>
+              </div>
+              <div class="text-xs text-[#34D399]">Voiceprint enrolled: only your voice triggers "jarvis"</div>
               <div class="text-[11px] text-[#94A3B8]">Gemini API Key (optional cloud fallback) · Configured</div>
             </div>
 

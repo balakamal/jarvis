@@ -11,8 +11,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.database.ContentObserver
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.CalendarContract
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -20,6 +25,7 @@ import androidx.core.content.ContextCompat
 import com.jarvis.assistant.JarvisApp
 import com.jarvis.assistant.audio.BudsAudioManager
 import com.jarvis.assistant.audio.HotwordManager
+import com.jarvis.assistant.audio.HotwordMode
 import com.jarvis.assistant.audio.HotwordState
 import com.jarvis.assistant.brain.CalendarWatcher
 import com.jarvis.assistant.brain.ConversationStore
@@ -48,6 +54,11 @@ class JarvisCoreService : Service() {
     @Volatile
     private var pendingConfirmation: CompletableDeferred<Boolean>? = null
 
+    @Volatile
+    private var isVoiceSessionActive = false
+
+    private var calendarObserver: ContentObserver? = null
+
     companion object {
         private const val TAG = "JarvisCoreService"
         private const val CHANNEL_ID = "jarvis_core_channel"
@@ -64,12 +75,40 @@ class JarvisCoreService : Service() {
         val hotwordState: StateFlow<HotwordState> = _hotwordState
 
         fun isHotwordEnabled(context: Context): Boolean =
-            activeInstance?.hotwordManager?.isEnabled()
-                ?: context.getSharedPreferences("jarvis_hotword", Context.MODE_PRIVATE)
-                    .getBoolean("hotword_enabled", true)
+            getHotwordMode(context) != HotwordMode.OFF
+
+        fun getHotwordMode(context: Context): HotwordMode {
+            activeInstance?.hotwordManager?.let { return it.getMode() }
+            val raw = context.getSharedPreferences("jarvis_hotword", Context.MODE_PRIVATE)
+                .getString("hotword_mode", null)
+            return HotwordMode.entries.firstOrNull { it.name == raw } ?: HotwordMode.OFF
+        }
+
+        fun setHotwordMode(mode: HotwordMode) {
+            activeInstance?.hotwordManager?.setMode(mode)
+        }
 
         fun setHotwordEnabled(enabled: Boolean) {
             activeInstance?.hotwordManager?.setEnabled(enabled)
+        }
+
+        fun getWakeWord(context: Context): String {
+            activeInstance?.hotwordManager?.let { return it.getWakeWord() }
+            return context.getSharedPreferences("jarvis_hotword", Context.MODE_PRIVATE)
+                .getString("wake_word", "jarvis")
+                ?.takeIf { it.isNotBlank() } ?: "jarvis"
+        }
+
+        fun setWakeWord(phrase: String) {
+            activeInstance?.hotwordManager?.setWakeWord(phrase)
+        }
+
+        fun pauseHotword() {
+            activeInstance?.hotwordManager?.pauseForVoiceCommand()
+        }
+
+        fun resumeHotword() {
+            activeInstance?.hotwordManager?.resumeAfterVoiceCommand()
         }
 
         fun downloadHotwordModel() {
@@ -218,7 +257,7 @@ class JarvisCoreService : Service() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
-        budsAudio = BudsAudioManager(this)
+        budsAudio = BudsAudioManager.getInstance(applicationContext)
         overlayManager = JarvisOverlayManager(
             context = this,
             onFollowUpMic = { handleVoiceSession(spokenPrompt = null) },
@@ -263,7 +302,8 @@ class JarvisCoreService : Service() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 var fgsTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 if (!fromBoot) {
-                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                    if ((hotwordManager.isEnabled() || isVoiceSessionActive) &&
+                        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
                         PackageManager.PERMISSION_GRANTED
                     ) {
                         fgsTypes = fgsTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
@@ -313,6 +353,7 @@ class JarvisCoreService : Service() {
 
     private fun handleVoiceSession(spokenPrompt: String?) {
         scope.launch {
+            isVoiceSessionActive = true
             hotwordManager.pauseForVoiceCommand()
             try {
                 overlayManager.showListening("Listening…")
@@ -327,6 +368,7 @@ class JarvisCoreService : Service() {
                 }
                 executeAgentQuery(query, speakResult = true)
             } finally {
+                isVoiceSessionActive = false
                 hotwordManager.resumeAfterVoiceCommand()
             }
         }
@@ -385,33 +427,61 @@ class JarvisCoreService : Service() {
     }
 
     private fun startProactiveLoop() {
-        scope.launch {
-            val calendarWatcher = CalendarWatcher(applicationContext)
-            val usageTracker = UsageHabitTracker(applicationContext)
-            val dao = (application as JarvisApp).database.jarvisDao()
+        val calendarWatcher = CalendarWatcher(applicationContext)
+        val usageTracker = UsageHabitTracker(applicationContext)
+        val dao = (application as JarvisApp).database.jarvisDao()
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
 
-            while (true) {
-                try {
-                    usageTracker.recordRecentUsage()
-                    val upcoming = calendarWatcher.getUpcomingMeetings(withinMinutes = 15)
-                    for (meeting in upcoming) {
-                        if (!meeting.alreadyScheduled) {
-                            scheduleExactMeetingJoin(meeting.startTimeMs, meeting.title, meeting.meetingUrl)
-                            dao.insertLog(
-                                InteractionLogEntity(
-                                    source = "CALENDAR",
-                                    message = "Scheduled auto-join for '${meeting.title}'"
-                                )
-                            )
-                            if (budsAudio.isEarphonesConnected() && !meeting.meetingUrl.isNullOrBlank()) {
-                                budsAudio.speak("Heads up, ${meeting.title} starts soon. I'll join you automatically when it begins.")
-                            }
+        suspend fun checkCalendarMeetings() {
+            val upcoming = calendarWatcher.getUpcomingMeetings(withinMinutes = 15)
+            for (meeting in upcoming) {
+                if (!meeting.alreadyScheduled) {
+                    scheduleExactMeetingJoin(meeting.startTimeMs, meeting.title, meeting.meetingUrl)
+                    dao.insertLog(
+                        InteractionLogEntity(
+                            source = "CALENDAR",
+                            message = "Scheduled auto-join for '${meeting.title}'"
+                        )
+                    )
+                    if (budsAudio.isEarphonesConnected() && !meeting.meetingUrl.isNullOrBlank()) {
+                        budsAudio.speak("Heads up, ${meeting.title} starts soon. I'll join you automatically when it begins.")
+                    }
+                }
+            }
+        }
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALENDAR) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    scope.launch {
+                        try {
+                            checkCalendarMeetings()
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Calendar observer check failed: ${e.message}")
                         }
                     }
+                }
+            }
+            calendarObserver = observer
+            try {
+                contentResolver.registerContentObserver(CalendarContract.Events.CONTENT_URI, true, observer)
+            } catch (_: Exception) {
+            }
+        }
+
+        scope.launch {
+            while (true) {
+                try {
+                    if (powerManager?.isInteractive != false) {
+                        usageTracker.recordRecentUsage()
+                    }
+                    checkCalendarMeetings()
                 } catch (e: Exception) {
                     Log.e(TAG, "Proactive loop error", e)
                 }
-                delay(60_000L)
+                delay(900_000L) // 15 minutes instead of 60s polling
             }
         }
     }
@@ -466,9 +536,15 @@ class JarvisCoreService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         if (activeInstance == this) activeInstance = null
+        calendarObserver?.let {
+            try {
+                contentResolver.unregisterContentObserver(it)
+            } catch (_: Exception) {
+            }
+        }
+        calendarObserver = null
         overlayManager.dismiss()
         hotwordManager.release()
-        budsAudio.release()
         scope.cancel()
     }
 

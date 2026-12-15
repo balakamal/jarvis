@@ -116,7 +116,16 @@ class JarvisOverlayManager(
     private val onDismissed: () -> Unit = {}
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val uiContext: Context = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        try {
+            context.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+        } catch (_: Exception) {
+            context
+        }
+    } else {
+        context
+    }
+    private val windowManager = uiContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
     private val _state = MutableStateFlow(OverlayUiState())
     val state: StateFlow<OverlayUiState> = _state
@@ -218,13 +227,14 @@ class JarvisOverlayManager(
     fun dismiss() {
         cancelAutoDismiss()
         mainHandler.post {
-            overlayView?.let { view ->
+            val view = overlayView ?: return@post
+            overlayView = null
+            if (view.isAttachedToWindow) {
                 try {
                     windowManager.removeViewImmediate(view)
                 } catch (_: Exception) {
                 }
             }
-            overlayView = null
             lifecycleOwner?.handleDestroy()
             lifecycleOwner = null
             _state.value = OverlayUiState(visible = false)
@@ -251,7 +261,7 @@ class JarvisOverlayManager(
             val owner = OverlayLifecycleOwner().also { it.handleCreate() }
             lifecycleOwner = owner
 
-            val composeView = ComposeView(context).apply {
+            val composeView = ComposeView(uiContext).apply {
                 setViewTreeLifecycleOwner(owner)
                 setViewTreeSavedStateRegistryOwner(owner)
                 setViewTreeViewModelStoreOwner(owner)
